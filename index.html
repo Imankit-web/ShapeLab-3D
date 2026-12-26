@@ -1,0 +1,359 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ShapeLab 3D — UCEED Spatial Visualizer</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%230f1115'/%3E%3Cpolygon points='32,8 54,21 54,43 32,56 10,43 10,21' fill='none' stroke='%236ee7b7' stroke-width='4'/%3E%3Cpolyline points='10,21 32,34 54,21' fill='none' stroke='%237c8df0' stroke-width='4'/%3E%3Cline x1='32' y1='34' x2='32' y2='56' stroke='%237c8df0' stroke-width='4'/%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="css/style.css" />
+</head>
+<body>
+  <div class="app">
+    <!-- Top Toolbar -->
+    <header class="top-toolbar">
+      <div class="brand-wrap">
+        <button class="tb-btn mobile-only" id="toggle-left-sidebar" title="Shapes & Tools">☰</button>
+        <div class="brand">ShapeLab <span class="brand-accent">3D</span></div>
+        <span class="brand-sub">UCEED Visualizer</span>
+      </div>
+      <div class="toolbar-center">
+        <button class="tb-btn" id="btn-new" title="New Project">New</button>
+        <button class="tb-btn" id="btn-undo" title="Undo (Ctrl+Z)">Undo</button>
+        <button class="tb-btn" id="btn-redo" title="Redo (Ctrl+Y)">Redo</button>
+        <div class="tb-sep"></div>
+        <button class="tb-btn" id="btn-save" title="Save Project (Ctrl+S)">Save</button>
+        <button class="tb-btn" id="btn-load" title="Saved Projects">Load</button>
+        <div class="tb-sep"></div>
+        <button class="tb-btn" id="btn-import" title="Import 3D Model">Import</button>
+        <button class="tb-btn" id="btn-export" title="Export STL / OBJ / GLB">Export</button>
+        <div class="tb-sep"></div>
+        <div class="camera-group">
+          <button class="tb-btn tb-btn-active" id="cam-persp" title="Perspective Camera">Persp</button>
+          <button class="tb-btn" id="cam-ortho" title="Orthographic Camera">Ortho</button>
+        </div>
+      </div>
+      <div class="toolbar-right">
+        <button class="tb-btn" id="btn-reset-cam" title="Reset Camera (F)">Reset</button>
+        <button class="tb-btn" id="btn-screenshot" title="Download Screenshot">Shot</button>
+        <button class="tb-btn tb-btn-uceed" id="btn-uceed" title="UCEED Practice Mode">UCEED Mode</button>
+        <button class="tb-btn mobile-only" id="toggle-right-sidebar" title="Properties">⚙</button>
+      </div>
+    </header>
+
+    <!-- Main Workspace -->
+    <div class="workspace">
+      <!-- Left Sidebar -->
+      <aside class="sidebar left">
+        <div class="panel">
+          <div class="panel-header">Shape Library</div>
+          <div class="panel-body">
+            <div class="shape-category">
+              <div class="cat-header">Basic 3D Geometry</div>
+              <div class="shape-grid" id="shapes-basic"></div>
+            </div>
+            <div class="shape-category">
+              <div class="cat-header">Prisms, Pyramids &amp; Platonic</div>
+              <div class="shape-grid" id="shapes-advanced"></div>
+            </div>
+            <div class="shape-category">
+              <div class="cat-header">2D Shapes (Extrude)</div>
+              <div class="shape-grid" id="shapes-2d"></div>
+            </div>
+            <div class="shape-category">
+              <div class="cat-header">Object &amp; Boolean Tools</div>
+              <div class="tools-grid" id="shapes-tools"></div>
+            </div>
+          </div>
+        </div>
+      </aside>
+
+      <!-- Centre: 3D Viewport -->
+      <main class="viewport-wrap">
+        <div id="viewport"></div>
+
+        <!-- Viewport Overlay HUD -->
+        <div class="overlay">
+          <div class="overlay-top">
+            <div class="cam-views">
+              <button class="hud-btn" data-cam-view="iso" title="Isometric View">Iso</button>
+              <button class="hud-btn" data-cam-view="front" title="Front View">Front</button>
+              <button class="hud-btn" data-cam-view="top" title="Top View">Top</button>
+              <button class="hud-btn" data-cam-view="right" title="Right Side View">Right</button>
+              <button class="hud-btn" data-cam-view="left" title="Left Side View">Left</button>
+              <button class="hud-btn" data-cam-view="back" title="Back View">Back</button>
+            </div>
+            <div class="axes-indicator">
+              <span class="axis x">X</span>
+              <span class="axis y">Y</span>
+              <span class="axis z">Z</span>
+            </div>
+          </div>
+
+          <div class="face-pick-info" id="face-pick-info" style="display:none"></div>
+
+          <!-- Interactive Cutting Plane Bar -->
+          <div class="slice-bar" id="slice-bar" style="display:none">
+            <div class="sb-field">
+              <label>Axis</label>
+              <select id="sb-axis">
+                <option value="y" selected>Y (Horizontal)</option>
+                <option value="x">X (Vertical)</option>
+                <option value="z">Z (Front/Back)</option>
+              </select>
+            </div>
+            <div class="sb-field">
+              <label>Offset <strong id="sb-offset-val">0.50</strong></label>
+              <input type="range" id="sb-offset" min="-3" max="3" step="0.05" value="0.5" />
+            </div>
+            <div class="sb-field">
+              <label>Tilt <strong id="sb-tilt-val">0°</strong></label>
+              <input type="range" id="sb-tilt" min="-75" max="75" step="5" value="0" />
+            </div>
+            <div class="sb-field">
+              <label>Keep</label>
+              <select id="sb-keep">
+                <option value="both" selected>Both Halves</option>
+                <option value="lower">Lower Half</option>
+                <option value="upper">Upper Half</option>
+              </select>
+            </div>
+            <span class="sb-shape" id="sb-shape">Section: —</span>
+            <button class="tb-btn tb-btn-active small" id="sb-apply">Cut</button>
+            <button class="tb-btn small" id="sb-close">×</button>
+          </div>
+
+          <div class="overlay-bottom">
+            <div class="view-hint">Orbit: Left-drag &nbsp;|&nbsp; Zoom: Scroll &nbsp;|&nbsp; Pan: Right-drag &nbsp;|&nbsp; Multi-select: Shift+Click</div>
+            <div class="selection-badge" id="selection-badge">0 selected</div>
+          </div>
+        </div>
+      </main>
+
+      <!-- Right Sidebar -->
+      <aside class="sidebar right">
+        <!-- Scene Outliner -->
+        <div class="panel">
+          <div class="panel-header">Scene Outliner</div>
+          <div class="panel-body outliner-body" id="outliner-body">
+            <div class="prop-empty">No objects yet</div>
+          </div>
+        </div>
+
+        <!-- Object Properties -->
+        <div class="panel">
+          <div class="panel-header">Object Properties</div>
+          <div class="panel-body" id="props-body">
+            <div class="prop-empty">No object selected</div>
+          </div>
+        </div>
+
+        <!-- Transform Controls -->
+        <div class="panel">
+          <div class="panel-header">Transform Controls</div>
+          <div class="panel-body">
+            <div class="mode-row">
+              <button class="tm-btn tm-active" id="tm-translate" title="Move (G)">Move (G)</button>
+              <button class="tm-btn" id="tm-rotate" title="Rotate (R)">Rotate (R)</button>
+              <button class="tm-btn" id="tm-scale" title="Scale (S)">Scale (S)</button>
+            </div>
+            <div class="axis-constraints">
+              <button class="ax-btn" id="ax-x" title="Constrain X">X</button>
+              <button class="ax-btn" id="ax-y" title="Constrain Y">Y</button>
+              <button class="ax-btn" id="ax-z" title="Constrain Z">Z</button>
+            </div>
+            <div class="rot-steps-row">
+              <span class="mini-lbl">Rotate:</span>
+              <button class="step-btn" data-rot-step="15">+15°</button>
+              <button class="step-btn" data-rot-step="45">+45°</button>
+              <button class="step-btn" data-rot-step="90">+90°</button>
+              <label class="snap-chk"><input type="checkbox" id="chk-snap" /> Snap</label>
+            </div>
+            <div class="transform-values">
+              <div class="tv-row"><label>Pos</label><div class="tv-vals"><span id="tv-px">0.00</span><span id="tv-py">0.00</span><span id="tv-pz">0.00</span></div></div>
+              <div class="tv-row"><label>Rot</label><div class="tv-vals"><span id="tv-rx">0.0°</span><span id="tv-ry">0.0°</span><span id="tv-rz">0.0°</span></div></div>
+              <div class="tv-row"><label>Scale</label><div class="tv-vals"><span id="tv-sx">1.00</span><span id="tv-sy">1.00</span><span id="tv-sz">1.00</span></div></div>
+            </div>
+            <div class="btn-row">
+              <button class="tb-btn small" id="btn-duplicate" title="Ctrl+D">Duplicate</button>
+              <button class="tb-btn small danger" id="btn-delete" title="Delete">Delete</button>
+              <button class="tb-btn small" id="btn-reset-obj">Reset</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Appearance Settings -->
+        <div class="panel">
+          <div class="panel-header">Appearance &amp; Visualization</div>
+          <div class="panel-body">
+            <div class="ap-row">
+              <label for="ap-color">Color</label>
+              <input type="color" id="ap-color" value="#6ee7b7" />
+              <label for="lg-intensity" class="right-lbl">Light</label>
+              <input type="range" id="lg-intensity" min="0.3" max="2.2" step="0.1" value="1" />
+            </div>
+            <div class="ap-row">
+              <label for="ap-opacity">Opacity</label>
+              <input type="range" id="ap-opacity" min="0.1" max="1" step="0.05" value="1" />
+            </div>
+            <div class="ap-row">
+              <label for="ap-metalness">Metal</label>
+              <input type="range" id="ap-metalness" min="0" max="1" step="0.05" value="0.1" />
+            </div>
+            <div class="ap-row">
+              <label for="ap-roughness">Rough</label>
+              <input type="range" id="ap-roughness" min="0" max="1" step="0.05" value="0.55" />
+            </div>
+            <div class="ap-block">
+              <div class="prop-subhead">Render Mode</div>
+              <div class="seg seg-wrap">
+                <button class="seg-btn seg-active" id="rm-solid">Solid</button>
+                <button class="seg-btn" id="rm-wireframe">Wireframe</button>
+                <button class="seg-btn" id="rm-both">Solid+Wire</button>
+                <button class="seg-btn" id="rm-transparent">Transparent</button>
+                <button class="seg-btn" id="rm-xray">X-Ray</button>
+                <button class="seg-btn" id="rm-flat">Flat</button>
+                <button class="seg-btn" id="rm-smooth">Smooth</button>
+              </div>
+            </div>
+            <div class="ap-row">
+              <label>Lighting</label>
+              <div class="seg flex-1">
+                <button class="seg-btn seg-active" id="lg-default">Default</button>
+                <button class="seg-btn" id="lg-bright">Bright</button>
+                <button class="seg-btn" id="lg-dramatic">Dramatic</button>
+              </div>
+            </div>
+            <div class="ap-row">
+              <label>Shadows</label>
+              <div class="seg flex-1">
+                <button class="seg-btn seg-active" id="sh-on">On</button>
+                <button class="seg-btn" id="sh-off">Off</button>
+              </div>
+            </div>
+            <div class="overlay-toggles">
+              <label><input type="checkbox" id="ov-grid" checked /> Grid</label>
+              <label><input type="checkbox" id="ov-axes" checked /> Axes</label>
+              <label><input type="checkbox" id="ov-edges" /> Edge Highlight</label>
+              <label><input type="checkbox" id="ov-outlines" /> Outlines</label>
+              <label><input type="checkbox" id="ov-labels" /> Face Labels</label>
+              <label><input type="checkbox" id="ov-facepick" /> Face Pick</label>
+            </div>
+          </div>
+        </div>
+
+        <!-- Geometry Info -->
+        <div class="panel">
+          <div class="panel-header">Geometry Information</div>
+          <div class="panel-body" id="geom-body">
+            <div class="prop-empty">No object selected</div>
+          </div>
+        </div>
+      </aside>
+    </div>
+
+    <!-- Bottom Status Bar -->
+    <footer class="bottom-toolbar">
+      <div class="bt-item mono" id="bt-coords">X: 0.00  Y: 0.00  Z: 0.00</div>
+      <div class="bt-sep"></div>
+      <div class="bt-item" id="bt-view">Perspective</div>
+      <div class="bt-sep"></div>
+      <div class="bt-item" id="bt-count">Objects: 0</div>
+      <div class="bt-sep"></div>
+      <div class="bt-item" id="bt-mode">Mode: Solid</div>
+      <div class="bt-spacer"></div>
+      <div class="bt-item bt-hint">G: Move • R: Rotate • S: Scale • F: Focus • Del: Delete • Ctrl+Z/Y/D/S</div>
+    </footer>
+
+    <!-- UCEED Practice Mode Modal -->
+    <div class="uceed-modal" id="uceed-modal" style="display:none">
+      <div class="uceed-panel">
+        <div class="uceed-header">
+          <div>ShapeLab 3D — <strong>UCEED Practice Mode</strong></div>
+          <button class="uceed-close" id="btn-uceed-close" aria-label="Close">×</button>
+        </div>
+        <div class="uceed-tabs">
+          <button class="uceed-tab uceed-tab-active" data-mode="rotation" id="utab-rotation">Mental Rotation</button>
+          <button class="uceed-tab" data-mode="folding" id="utab-folding">Cube Folding</button>
+          <button class="uceed-tab" data-mode="assembly" id="utab-assembly">Object Assembly</button>
+          <button class="uceed-tab" data-mode="missing" id="utab-missing">Missing View</button>
+          <button class="uceed-tab" data-mode="analysis" id="utab-analysis">Surface Analysis</button>
+          <button class="uceed-tab" data-mode="cutting" id="utab-cutting">Cutting &amp; Folding</button>
+        </div>
+        <div class="uceed-content" id="uceed-content"></div>
+        <div class="uceed-footer">
+          <button class="uceed-btn" id="btn-uceed-exit">Back to Workspace</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Export Modal -->
+    <div class="modal" id="export-modal" style="display:none">
+      <div class="modal-content">
+        <div class="modal-header">Export 3D Model</div>
+        <div class="modal-body">
+          <div class="prop-subhead" style="margin-top:0">Format</div>
+          <div class="seg" style="margin-bottom:14px">
+            <button class="seg-btn seg-active" id="ef-stl">STL</button>
+            <button class="seg-btn" id="ef-obj">OBJ</button>
+            <button class="seg-btn" id="ef-glb">GLB (Binary)</button>
+          </div>
+          <div class="prop-subhead">Export Scope</div>
+          <select id="ef-scope" class="full-select">
+            <option value="scene">Entire Scene</option>
+            <option value="selected">Selected Object(s)</option>
+          </select>
+        </div>
+        <div class="modal-footer">
+          <button class="modal-btn" id="ef-cancel">Cancel</button>
+          <button class="modal-btn modal-btn-primary" id="ef-download">Download</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Import Modal -->
+    <div class="modal" id="import-modal" style="display:none">
+      <div class="modal-content">
+        <div class="modal-header">Import 3D Model</div>
+        <div class="modal-body">
+          <p class="prop-empty" style="margin-bottom:12px">Supports <strong>.stl</strong>, <strong>.obj</strong>, <strong>.gltf</strong>, and <strong>.glb</strong> files.</p>
+          <input type="file" id="if-file" accept=".stl,.obj,.gltf,.glb" class="file-input" />
+        </div>
+        <div class="modal-footer">
+          <button class="modal-btn" id="if-cancel">Cancel</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Projects Save/Load Modal -->
+    <div class="modal" id="projects-modal" style="display:none">
+      <div class="modal-content">
+        <div class="modal-header">Saved Projects (LocalStorage)</div>
+        <div class="modal-body">
+          <div class="pm-save-bar">
+            <input type="text" id="pm-name" placeholder="Project name..." />
+            <button class="modal-btn modal-btn-primary" id="pm-save-new">Save Current</button>
+          </div>
+          <div class="pm-list" id="pm-list"></div>
+        </div>
+        <div class="modal-footer">
+          <button class="modal-btn" id="pm-cancel">Close</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Toast -->
+    <div id="toast"></div>
+  </div>
+
+  <!-- Three.js r160 ES Modules via CDN -->
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
+        "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
+      }
+    }
+  </script>
+  <script type="module" src="js/main.js"></script>
+</body>
+</html>
