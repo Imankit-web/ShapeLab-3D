@@ -1,4 +1,4 @@
-/* ShapeLab 3D — UI Layer: Properties, Outliner, Tools, Slicing Bar, Exporters/Importers, Shortcuts */
+/* ShapeLab 3D — Playground UI: Simple Student Controls, Uniform & Directional Scaling, Rotation, Face Pick & File IO */
 import * as THREE from 'three';
 import { STLExporter } from 'three/addons/exporters/STLExporter.js';
 import { OBJExporter } from 'three/addons/exporters/OBJExporter.js';
@@ -9,6 +9,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 
 const DEG = Math.PI / 180;
 const PROJECTS_KEY = 'shapelab_projects_v2';
+const SWATCHES = ['#6366F1', '#3B82F6', '#10B981', '#F59E0B', '#EC4899', '#0EA5E9', '#8B5CF6', '#F97316', '#64748B'];
 
 export class UI {
   constructor(app) {
@@ -21,46 +22,46 @@ export class UI {
     this.outlinerBody = document.getElementById('outliner-body');
     this.selectionBadge = document.getElementById('selection-badge');
     this.btCoords = document.getElementById('bt-coords');
-    this.btView = document.getElementById('bt-view');
     this.btCount = document.getElementById('bt-count');
-    this.btMode = document.getElementById('bt-mode');
     this.faceInfoEl = document.getElementById('face-pick-info');
 
     this.transformMode = 'translate';
-    this.axisConstraint = null;
+    this.uniformLocked = true;
     this.sliceBarOpen = false;
     this.sliceState = { axis: 'y', offset: 0.5, tilt: 0, keep: 'both' };
 
     this._toastTimer = null;
-    this._lastBottomKey = '';
+    this._lastStatusKey = '';
 
-    this._bindTransform();
-    this._bindAppearance();
+    this._bindTransformHUD();
+    this._bindDisplayControls();
     this._bindSliceBar();
     this._bindModals();
     this._bindViewportHUD();
+    this._bindFileMenu();
     this._bindKeyboard();
     this._bindDrawers();
 
-    // Wire face pick callback
     this.core.onFaceClicked = (obj, faceIndex) => {
       const info = this.objMgr.highlightFace(obj, faceIndex);
       if (info && this.faceInfoEl) {
         const n = info.normal;
-        this.faceInfoEl.style.display = 'block';
-        this.faceInfoEl.textContent = `Face highlighted on ${obj.name} — Normal (${n.x.toFixed(2)}, ${n.y.toFixed(2)}, ${n.z.toFixed(2)}) • ${info.trianglesInFace} tris`;
+        const dir = Math.abs(n.y) > 0.7 ? (n.y > 0 ? 'Top' : 'Bottom') : Math.abs(n.x) > 0.7 ? (n.x > 0 ? 'Right' : 'Left') : (n.z > 0 ? 'Front' : 'Back');
+        this.faceInfoEl.hidden = false;
+        this.faceInfoEl.textContent = `Selected ${dir} face on ${obj.name} · Normal (${n.x.toFixed(2)}, ${n.y.toFixed(2)}, ${n.z.toFixed(2)})`;
       }
     };
   }
 
-  /* ---------- Selection / Outliner / Properties ---------- */
+  /* ---------- Selection / Inspector / Outliner ---------- */
   onSelectionChanged(lightweight = false) {
     const obj = this.objMgr.selectedObject();
     const count = this.objMgr.selected.size;
-    this.selectionBadge.textContent = count === 0 ? '0 selected' : count === 1 ? `1 selected: ${obj.name}` : `${count} selected`;
+    if (this.selectionBadge) {
+      this.selectionBadge.textContent = count === 0 ? '0 selected' : count === 1 ? `Selected: ${obj.name}` : `${count} selected`;
+    }
 
     if (lightweight && obj) {
-      this._updateTransformReadout(obj);
       this._syncPropertyInputs(obj);
       this._renderGeometry(obj);
       return;
@@ -69,25 +70,28 @@ export class UI {
     this._updateOutliner();
 
     if (count === 0) {
-      this.propsBody.innerHTML = '<div class="prop-empty">Click any object in the viewport or outliner to inspect &amp; edit.</div>';
-      this.geomBody.innerHTML = '<div class="prop-empty">No object selected</div>';
-      this._updateTransformReadout(null);
+      this.propsBody.innerHTML = `
+        <div class="empty-state">
+          <strong>No shape selected</strong>
+          <p>Click any shape in the workspace, or pick one from the left library.</p>
+        </div>`;
+      this.geomBody.innerHTML = '<div class="empty-state compact">Select a shape to inspect its faces, edges, vertices, area, and volume.</div>';
       return;
     }
 
     if (count > 1) {
       this.propsBody.innerHTML = `
-        <div class="prop-empty">${count} objects selected. Use <strong>Group</strong>, <strong>Align</strong>, <strong>Distribute</strong>, or <strong>Boolean</strong> tools on the left.</div>
-      `;
-      this.geomBody.innerHTML = `<div class="prop-empty">Multi-selection (${count} objects)</div>`;
-      this._updateTransformReadout(null);
+        <div class="empty-state">
+          <strong>${count} shapes selected</strong>
+          <p>Use <strong>Combine</strong>, <strong>Cut Out</strong>, <strong>Group</strong>, or <strong>Align</strong> below.</p>
+        </div>`;
+      this.geomBody.innerHTML = `<div class="empty-state compact">Multiple selection (${count} objects)</div>`;
       return;
     }
 
     this._syncAppearanceControls(obj);
     this._renderProperties(obj);
     this._renderGeometry(obj);
-    this._updateTransformReadout(obj);
     if (this.sliceBarOpen) this._updateSlicePreview();
   }
 
@@ -99,7 +103,7 @@ export class UI {
   _updateOutliner() {
     if (!this.outlinerBody) return;
     if (!this.objMgr.objects.length) {
-      this.outlinerBody.innerHTML = '<div class="prop-empty">Scene is empty — pick a shape from the left library.</div>';
+      this.outlinerBody.innerHTML = '<div class="empty-state compact">No shapes yet.</div>';
       return;
     }
     this.outlinerBody.innerHTML = this.objMgr.objects.map((o) => {
@@ -109,16 +113,14 @@ export class UI {
         <div class="outliner-row ${sel}" data-id="${o.id}">
           <span class="outliner-tag">${tag}</span>
           <span class="outliner-name">${this._escapeHtml(o.name)}</span>
-          <button class="outliner-eye ${o.visible ? '' : 'hidden-obj'}" data-eye="${o.id}" title="Toggle visibility">${o.visible ? '👁' : '🚫'}</button>
-        </div>
-      `;
+          <button class="outliner-eye ${o.visible ? '' : 'hidden-obj'}" data-eye="${o.id}" title="Show or hide">${o.visible ? '●' : '○'}</button>
+        </div>`;
     }).join('');
 
     this.outlinerBody.querySelectorAll('.outliner-row').forEach((row) => {
       row.addEventListener('click', (e) => {
         if (e.target.closest('.outliner-eye')) return;
-        const id = Number(row.dataset.id);
-        const obj = this.objMgr.getObjectById(id);
+        const obj = this.objMgr.getObjectById(Number(row.dataset.id));
         if (!obj) return;
         if (e.shiftKey || e.ctrlKey || e.metaKey) this.objMgr.toggleSelect(obj);
         else this.objMgr.select(obj, false);
@@ -127,8 +129,7 @@ export class UI {
     this.outlinerBody.querySelectorAll('.outliner-eye').forEach((btn) => {
       btn.addEventListener('click', (e) => {
         e.stopPropagation();
-        const id = Number(btn.dataset.eye);
-        const obj = this.objMgr.getObjectById(id);
+        const obj = this.objMgr.getObjectById(Number(btn.dataset.eye));
         if (!obj) return;
         obj.visible = !obj.visible;
         obj.mesh.visible = obj.visible;
@@ -141,15 +142,20 @@ export class UI {
     return String(str).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   }
 
+  _getUniformScale(obj) {
+    const s = obj.mesh.scale;
+    const avg = (Math.abs(s.x) + Math.abs(s.y) + Math.abs(s.z)) / 3;
+    return avg > 1e-4 ? avg : 1;
+  }
+
   _renderProperties(obj) {
     const m = obj.mesh;
     const meta = obj.geometryMeta || {};
     const metrics = this.objMgr.computeMetrics(obj);
     const sz = metrics.size;
-    const isRound = ['sphere', 'hemisphere', 'cylinder', 'cone', 'frustum', 'torus', 'ellipsoid'].includes(meta.type);
-    const radius = isRound ? (Math.max(sz.x, sz.z) / 2) : null;
-    const diameter = radius !== null ? radius * 2 : null;
+    const uScale = this._getUniformScale(obj);
     const isExtrude = meta.type === '2d-extrude';
+    const curHex = `#${(this.objMgr._extractFirstMesh(m)?.material?.color?.getHexString() || '6366f1')}`.toUpperCase();
 
     this.propsBody.innerHTML = `
       <div class="prop-section">
@@ -157,37 +163,87 @@ export class UI {
           <label for="pi-name">Name</label>
           <input type="text" id="pi-name" value="${this._escapeHtml(obj.name)}" />
         </div>
-        <div class="prop-grid-3">
-          <div class="prop-mini"><label>W (X)</label><input type="number" step="0.1" min="0.05" id="pi-w" value="${sz.x.toFixed(2)}" /></div>
-          <div class="prop-mini"><label>H (Y)</label><input type="number" step="0.1" min="0.05" id="pi-h" value="${sz.y.toFixed(2)}" /></div>
-          <div class="prop-mini"><label>D (Z)</label><input type="number" step="0.1" min="0.05" id="pi-d" value="${sz.z.toFixed(2)}" /></div>
+
+        <div class="swatch-row" aria-label="Shape color">
+          ${SWATCHES.map((hex) => `<button class="swatch-btn ${hex.toUpperCase() === curHex ? 'active' : ''}" data-color="${hex}" style="background:${hex}" title="${hex}"></button>`).join('')}
         </div>
-        ${radius !== null ? `
-        <div class="prop-grid-2">
-          <div class="prop-mini"><label>Radius</label><span class="prop-static">${radius.toFixed(2)}</span></div>
-          <div class="prop-mini"><label>Diameter</label><span class="prop-static">${diameter.toFixed(2)}</span></div>
-        </div>` : ''}
+
+        <!-- Uniform & Directional Scale Bar -->
+        <div class="scale-card">
+          <div class="scale-card-head">
+            <span class="scale-card-title">Size (All Directions)</span>
+            <button class="lock-btn ${this.uniformLocked ? 'locked' : ''}" id="btn-scale-lock" title="Lock proportions">${this.uniformLocked ? 'Locked' : 'Free'}</button>
+          </div>
+          <div class="scale-bar-row">
+            <button class="scale-step-btn" id="btn-size-dec" title="Smaller">−</button>
+            <input type="range" id="pi-size" min="0.2" max="4" step="0.05" value="${Math.min(4, Math.max(0.2, uScale)).toFixed(2)}" />
+            <button class="scale-step-btn" id="btn-size-inc" title="Larger">+</button>
+            <input type="number" class="scale-num-input" id="pi-size-num" min="0.1" max="20" step="0.05" value="${uScale.toFixed(2)}" />
+          </div>
+          <div class="dir-scale-row">
+            <label class="ax-x-lbl">Width</label>
+            <input type="range" id="pi-sx" min="0.2" max="4" step="0.05" value="${Math.min(4, Math.max(0.2, Math.abs(m.scale.x))).toFixed(2)}" />
+            <span id="lbl-sx">${sz.x.toFixed(2)}</span>
+          </div>
+          <div class="dir-scale-row">
+            <label class="ax-y-lbl">Height</label>
+            <input type="range" id="pi-sy" min="0.2" max="4" step="0.05" value="${Math.min(4, Math.max(0.2, Math.abs(m.scale.y))).toFixed(2)}" />
+            <span id="lbl-sy">${sz.y.toFixed(2)}</span>
+          </div>
+          <div class="dir-scale-row">
+            <label class="ax-z-lbl">Depth</label>
+            <input type="range" id="pi-sz" min="0.2" max="4" step="0.05" value="${Math.min(4, Math.max(0.2, Math.abs(m.scale.z))).toFixed(2)}" />
+            <span id="lbl-sz">${sz.z.toFixed(2)}</span>
+          </div>
+          <div class="ctrl-row" style="justify-content:flex-end">
+            <button class="ghost-btn small" id="btn-size-reset">Reset Size (1.0×)</button>
+          </div>
+        </div>
+
         ${isExtrude ? `
         <div class="prop-extrude-row">
-          <label for="pi-extrude">Extrude Depth: <strong id="pi-ext-val">${(meta.depth || 0.4).toFixed(2)}</strong></label>
+          <label for="pi-extrude">2D Extrude Depth: <strong id="pi-ext-val">${(meta.depth || 0.4).toFixed(2)}</strong></label>
           <input type="range" id="pi-extrude" min="0.05" max="4" step="0.05" value="${meta.depth || 0.4}" />
         </div>` : ''}
-        <div class="prop-subhead">Position (X, Y, Z)</div>
-        <div class="prop-grid-3">
-          <div class="prop-mini"><label class="ax-x-lbl">X</label><input type="number" step="0.1" id="pi-px" value="${m.position.x.toFixed(2)}" /></div>
-          <div class="prop-mini"><label class="ax-y-lbl">Y</label><input type="number" step="0.1" id="pi-py" value="${m.position.y.toFixed(2)}" /></div>
-          <div class="prop-mini"><label class="ax-z-lbl">Z</label><input type="number" step="0.1" id="pi-pz" value="${m.position.z.toFixed(2)}" /></div>
+
+        <!-- Simple Rotation Buttons -->
+        <div class="prop-subhead">
+          <span>Quick Rotate</span>
+          <select id="pi-rot-axis" style="font-size:11px;padding:1px 4px;border:1px solid var(--border);border-radius:5px;background:var(--bg);color:var(--text)">
+            <option value="y" selected>Around Y (Turn)</option>
+            <option value="x">Around X (Pitch)</option>
+            <option value="z">Around Z (Roll)</option>
+          </select>
         </div>
-        <div class="prop-subhead">Rotation (deg)</div>
-        <div class="prop-grid-3">
-          <div class="prop-mini"><label class="ax-x-lbl">X°</label><input type="number" step="5" id="pi-rx" value="${(m.rotation.x / DEG).toFixed(1)}" /></div>
-          <div class="prop-mini"><label class="ax-y-lbl">Y°</label><input type="number" step="5" id="pi-ry" value="${(m.rotation.y / DEG).toFixed(1)}" /></div>
-          <div class="prop-mini"><label class="ax-z-lbl">Z°</label><input type="number" step="5" id="pi-rz" value="${(m.rotation.z / DEG).toFixed(1)}" /></div>
+        <div class="rot-controls-row">
+          <button class="soft-btn" data-rot="-90" title="Anticlockwise 90°">↺ 90°</button>
+          <button class="soft-btn" data-rot="-45" title="Anticlockwise 45°">↺ 45°</button>
+          <button class="soft-btn" data-rot="45" title="Clockwise 45°">↻ 45°</button>
+          <button class="soft-btn" data-rot="90" title="Clockwise 90°">↻ 90°</button>
+          <button class="soft-btn" data-rot="180" title="Flip 180°">180°</button>
+          <button class="soft-btn" id="btn-rot-reset" title="Reset rotation">Reset</button>
         </div>
+
+        <!-- Exact Numbers (collapsible so beginners aren't overwhelmed) -->
+        <details class="prop-details">
+          <summary>Exact Position &amp; Angle</summary>
+          <div class="prop-details-body">
+            <div class="prop-grid-3">
+              <div class="prop-mini"><label class="ax-x-lbl">Pos X</label><input type="number" step="0.1" id="pi-px" value="${m.position.x.toFixed(2)}" /></div>
+              <div class="prop-mini"><label class="ax-y-lbl">Pos Y</label><input type="number" step="0.1" id="pi-py" value="${m.position.y.toFixed(2)}" /></div>
+              <div class="prop-mini"><label class="ax-z-lbl">Pos Z</label><input type="number" step="0.1" id="pi-pz" value="${m.position.z.toFixed(2)}" /></div>
+            </div>
+            <div class="prop-grid-3">
+              <div class="prop-mini"><label class="ax-x-lbl">Rot X°</label><input type="number" step="5" id="pi-rx" value="${(m.rotation.x / DEG).toFixed(1)}" /></div>
+              <div class="prop-mini"><label class="ax-y-lbl">Rot Y°</label><input type="number" step="5" id="pi-ry" value="${(m.rotation.y / DEG).toFixed(1)}" /></div>
+              <div class="prop-mini"><label class="ax-z-lbl">Rot Z°</label><input type="number" step="5" id="pi-rz" value="${(m.rotation.z / DEG).toFixed(1)}" /></div>
+            </div>
+          </div>
+        </details>
       </div>
     `;
 
-    // Bind live edits
+    // Rename
     document.getElementById('pi-name').addEventListener('change', (e) => {
       const val = e.target.value.trim();
       if (!val) return;
@@ -195,52 +251,151 @@ export class UI {
       obj.mesh.userData.objName = val;
       this.objMgr.pushHistory();
       this._updateOutliner();
-      this.selectionBadge.textContent = `1 selected: ${obj.name}`;
+      this.selectionBadge.textContent = `Selected: ${obj.name}`;
     });
 
-    const bindPos = (id, axis) => {
-      document.getElementById(id).addEventListener('change', (e) => {
+    // Swatches
+    this.propsBody.querySelectorAll('.swatch-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const hex = btn.dataset.color;
+        document.getElementById('ap-color').value = hex;
+        obj.mesh.traverse((child) => {
+          if (child.isMesh && !child.userData.isHelper) child.material.color.set(hex);
+        });
+        this.objMgr.materialSettings.color = new THREE.Color(hex).getHex();
+        this.propsBody.querySelectorAll('.swatch-btn').forEach((s) => s.classList.toggle('active', s === btn));
+        this.objMgr.pushHistory();
+      });
+    });
+
+    // Uniform / Directional Scaling logic
+    const sizeSlider = document.getElementById('pi-size');
+    const sizeNum = document.getElementById('pi-size-num');
+    const sxSlider = document.getElementById('pi-sx');
+    const sySlider = document.getElementById('pi-sy');
+    const szSlider = document.getElementById('pi-sz');
+    let baseScale = null;
+    let baseFactor = 1;
+
+    const captureBase = () => {
+      baseScale = obj.mesh.scale.clone();
+      baseFactor = this._getUniformScale(obj) || 1;
+    };
+
+    const refreshScaleReadouts = () => {
+      const curM = this.objMgr.computeMetrics(obj);
+      const u = this._getUniformScale(obj);
+      if (document.activeElement !== sizeSlider) sizeSlider.value = Math.min(4, Math.max(0.2, u)).toFixed(2);
+      if (document.activeElement !== sizeNum) sizeNum.value = u.toFixed(2);
+      if (document.activeElement !== sxSlider) sxSlider.value = Math.min(4, Math.max(0.2, Math.abs(obj.mesh.scale.x))).toFixed(2);
+      if (document.activeElement !== sySlider) sySlider.value = Math.min(4, Math.max(0.2, Math.abs(obj.mesh.scale.y))).toFixed(2);
+      if (document.activeElement !== szSlider) szSlider.value = Math.min(4, Math.max(0.2, Math.abs(obj.mesh.scale.z))).toFixed(2);
+      document.getElementById('lbl-sx').textContent = curM.size.x.toFixed(2);
+      document.getElementById('lbl-sy').textContent = curM.size.y.toFixed(2);
+      document.getElementById('lbl-sz').textContent = curM.size.z.toFixed(2);
+      this._renderGeometry(obj);
+    };
+
+    const applyUniform = (factor, push = false) => {
+      const clamped = Math.max(0.1, Math.min(20, factor));
+      if (!baseScale) captureBase();
+      const ratio = clamped / baseFactor;
+      obj.mesh.scale.set(baseScale.x * ratio, baseScale.y * ratio, baseScale.z * ratio);
+      obj.mesh.updateMatrixWorld(true);
+      this.objMgr.updateObjectTransform(obj);
+      refreshScaleReadouts();
+      if (push) { this.objMgr.pushHistory(); baseScale = null; }
+    };
+
+    sizeSlider.addEventListener('pointerdown', captureBase);
+    sizeSlider.addEventListener('input', (e) => applyUniform(parseFloat(e.target.value), false));
+    sizeSlider.addEventListener('change', (e) => applyUniform(parseFloat(e.target.value), true));
+    sizeNum.addEventListener('focus', captureBase);
+    sizeNum.addEventListener('change', (e) => {
+      const v = parseFloat(e.target.value);
+      if (!Number.isNaN(v)) applyUniform(v, true);
+    });
+    document.getElementById('btn-size-dec').addEventListener('click', () => {
+      captureBase(); applyUniform(Math.max(0.1, +(baseFactor - 0.15).toFixed(2)), true);
+    });
+    document.getElementById('btn-size-inc').addEventListener('click', () => {
+      captureBase(); applyUniform(Math.min(20, +(baseFactor + 0.15).toFixed(2)), true);
+    });
+    document.getElementById('btn-size-reset').addEventListener('click', () => {
+      obj.mesh.scale.set(Math.sign(obj.mesh.scale.x) || 1, Math.sign(obj.mesh.scale.y) || 1, Math.sign(obj.mesh.scale.z) || 1);
+      obj.mesh.updateMatrixWorld(true);
+      this.objMgr.updateObjectTransform(obj);
+      this.objMgr.pushHistory();
+      refreshScaleReadouts();
+      this.showToast('Size reset to 1.0×');
+    });
+    document.getElementById('btn-scale-lock').addEventListener('click', (e) => {
+      this.uniformLocked = !this.uniformLocked;
+      e.target.classList.toggle('locked', this.uniformLocked);
+      e.target.textContent = this.uniformLocked ? 'Locked' : 'Free';
+    });
+
+    const bindDirScale = (el, axis) => {
+      el.addEventListener('pointerdown', captureBase);
+      const applyDir = (val, push) => {
+        const clamped = Math.max(0.1, Math.min(20, val));
+        if (this.uniformLocked) {
+          const prevMag = Math.abs(obj.mesh.scale[axis]) || 1;
+          const ratio = clamped / prevMag;
+          obj.mesh.scale.multiplyScalar(ratio);
+        } else {
+          const sign = Math.sign(obj.mesh.scale[axis]) || 1;
+          obj.mesh.scale[axis] = sign * clamped;
+        }
+        obj.mesh.updateMatrixWorld(true);
+        this.objMgr.updateObjectTransform(obj);
+        refreshScaleReadouts();
+        if (push) { this.objMgr.pushHistory(); baseScale = null; }
+      };
+      el.addEventListener('input', (e) => applyDir(parseFloat(e.target.value), false));
+      el.addEventListener('change', (e) => applyDir(parseFloat(e.target.value), true));
+    };
+    bindDirScale(sxSlider, 'x');
+    bindDirScale(sySlider, 'y');
+    bindDirScale(szSlider, 'z');
+
+    // Quick rotate buttons
+    this.propsBody.querySelectorAll('[data-rot]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const axis = document.getElementById('pi-rot-axis').value;
+        const deg = Number(btn.dataset.rot);
+        this.objMgr.rotateBy(obj, axis, deg * DEG);
+        this.showToast(`Rotated ${deg > 0 ? '+' : ''}${deg}° around ${axis.toUpperCase()}`);
+      });
+    });
+    document.getElementById('btn-rot-reset').addEventListener('click', () => {
+      obj.mesh.rotation.set(0, 0, 0);
+      obj.mesh.updateMatrixWorld(true);
+      this.objMgr.updateObjectTransform(obj);
+      this.objMgr.pushHistory();
+      this.onSelectionChanged();
+      this.showToast('Rotation reset');
+    });
+
+    // Exact pos / rot inputs
+    ['x', 'y', 'z'].forEach((axis) => {
+      document.getElementById(`pi-p${axis}`).addEventListener('change', (e) => {
         const v = parseFloat(e.target.value);
         if (Number.isNaN(v)) return;
         obj.mesh.position[axis] = v;
         obj.mesh.updateMatrixWorld(true);
         this.objMgr.updateObjectTransform(obj);
         this.objMgr.pushHistory();
-        this._updateTransformReadout(obj);
       });
-    };
-    bindPos('pi-px', 'x'); bindPos('pi-py', 'y'); bindPos('pi-pz', 'z');
-
-    const bindRot = (id, axis) => {
-      document.getElementById(id).addEventListener('change', (e) => {
+      document.getElementById(`pi-r${axis}`).addEventListener('change', (e) => {
         const v = parseFloat(e.target.value);
         if (Number.isNaN(v)) return;
         obj.mesh.rotation[axis] = v * DEG;
         obj.mesh.updateMatrixWorld(true);
         this.objMgr.updateObjectTransform(obj);
         this.objMgr.pushHistory();
-        this._updateTransformReadout(obj);
-        this._renderGeometry(obj);
       });
-    };
-    bindRot('pi-rx', 'x'); bindRot('pi-ry', 'y'); bindRot('pi-rz', 'z');
-
-    const bindDim = (id, axis) => {
-      document.getElementById(id).addEventListener('change', (e) => {
-        const targetVal = Math.max(0.05, parseFloat(e.target.value) || 0.05);
-        const curSize = this.objMgr.computeMetrics(obj).size[axis];
-        if (curSize > 1e-4) {
-          obj.mesh.scale[axis] *= targetVal / curSize;
-          obj.mesh.updateMatrixWorld(true);
-          this.objMgr.updateObjectTransform(obj);
-          this.objMgr.pushHistory();
-          this._renderProperties(obj);
-          this._renderGeometry(obj);
-          this._updateTransformReadout(obj);
-        }
-      });
-    };
-    bindDim('pi-w', 'x'); bindDim('pi-h', 'y'); bindDim('pi-d', 'z');
+    });
 
     const extSlider = document.getElementById('pi-extrude');
     if (extSlider) {
@@ -253,146 +408,82 @@ export class UI {
   }
 
   _syncPropertyInputs(obj) {
-    const px = document.getElementById('pi-px');
-    if (!px) return;
     const m = obj.mesh;
-    if (document.activeElement !== px) px.value = m.position.x.toFixed(2);
-    const py = document.getElementById('pi-py');
-    if (py && document.activeElement !== py) py.value = m.position.y.toFixed(2);
-    const pz = document.getElementById('pi-pz');
-    if (pz && document.activeElement !== pz) pz.value = m.position.z.toFixed(2);
-    const rx = document.getElementById('pi-rx');
-    if (rx && document.activeElement !== rx) rx.value = (m.rotation.x / DEG).toFixed(1);
-    const ry = document.getElementById('pi-ry');
-    if (ry && document.activeElement !== ry) ry.value = (m.rotation.y / DEG).toFixed(1);
-    const rz = document.getElementById('pi-rz');
-    if (rz && document.activeElement !== rz) rz.value = (m.rotation.z / DEG).toFixed(1);
+    const setVal = (id, v) => { const el = document.getElementById(id); if (el && document.activeElement !== el) el.value = v; };
+    setVal('pi-px', m.position.x.toFixed(2));
+    setVal('pi-py', m.position.y.toFixed(2));
+    setVal('pi-pz', m.position.z.toFixed(2));
+    setVal('pi-rx', (m.rotation.x / DEG).toFixed(1));
+    setVal('pi-ry', (m.rotation.y / DEG).toFixed(1));
+    setVal('pi-rz', (m.rotation.z / DEG).toFixed(1));
+    const u = this._getUniformScale(obj);
+    setVal('pi-size', Math.min(4, Math.max(0.2, u)).toFixed(2));
+    setVal('pi-size-num', u.toFixed(2));
+    setVal('pi-sx', Math.min(4, Math.max(0.2, Math.abs(m.scale.x))).toFixed(2));
+    setVal('pi-sy', Math.min(4, Math.max(0.2, Math.abs(m.scale.y))).toFixed(2));
+    setVal('pi-sz', Math.min(4, Math.max(0.2, Math.abs(m.scale.z))).toFixed(2));
+    const sz = this.objMgr.computeMetrics(obj).size;
+    const lx = document.getElementById('lbl-sx'); if (lx) lx.textContent = sz.x.toFixed(2);
+    const ly = document.getElementById('lbl-sy'); if (ly) ly.textContent = sz.y.toFixed(2);
+    const lz = document.getElementById('lbl-sz'); if (lz) lz.textContent = sz.z.toFixed(2);
   }
 
   _syncAppearanceControls(obj) {
     const mesh = this.objMgr._extractFirstMesh(obj.mesh);
     if (!mesh || !mesh.material) return;
-    const mat = mesh.material;
-    document.getElementById('ap-color').value = `#${mat.color.getHexString()}`;
-    document.getElementById('ap-opacity').value = mat.userData?.baseOpacity ?? mat.opacity;
-    document.getElementById('ap-metalness').value = mat.metalness;
-    document.getElementById('ap-roughness').value = mat.roughness;
+    document.getElementById('ap-color').value = `#${mesh.material.color.getHexString()}`;
+    document.getElementById('ap-opacity').value = mesh.material.userData?.baseOpacity ?? mesh.material.opacity;
   }
 
   _renderGeometry(obj) {
     const m = this.objMgr.computeMetrics(obj);
     const euler = m.isAnalytic && m.vertexCount > 0 ? m.vertexCount - m.edgeCount + m.faceCount : null;
     this.geomBody.innerHTML = `
-      <div class="prop-section">
-        <div class="metric-grid">
-          <div class="metric-card"><span>Faces</span><strong>${m.faceCount}</strong></div>
-          <div class="metric-card"><span>Edges</span><strong>${m.edgeCount}</strong></div>
-          <div class="metric-card"><span>Vertices</span><strong>${m.vertexCount}</strong></div>
-        </div>
-        ${euler !== null ? `<div class="prop-row"><span class="prop-label">Euler (V−E+F)</span><span class="prop-val accent">${euler}</span></div>` : ''}
-        <div class="prop-row"><span class="prop-label">Surface Area</span><span class="prop-val">${m.surfaceArea.toFixed(3)} u²</span></div>
-        <div class="prop-row"><span class="prop-label">Volume</span><span class="prop-val">${m.volume.toFixed(3)} u³</span></div>
-        <div class="prop-row"><span class="prop-label">Bounding Box</span><span class="prop-val">${m.size.x.toFixed(2)} × ${m.size.y.toFixed(2)} × ${m.size.z.toFixed(2)}</span></div>
-        <div class="prop-row"><span class="prop-label">Triangles</span><span class="prop-val">${m.meshTriangles}</span></div>
+      <div class="metric-grid">
+        <div class="metric-card"><span>Faces</span><strong>${m.faceCount}</strong></div>
+        <div class="metric-card"><span>Edges</span><strong>${m.edgeCount}</strong></div>
+        <div class="metric-card"><span>Vertices</span><strong>${m.vertexCount}</strong></div>
       </div>
+      ${euler !== null ? `<div class="fact-row"><span>Euler (V − E + F)</span><strong>${euler}</strong></div>` : ''}
+      <div class="fact-row"><span>Surface Area</span><strong>${m.surfaceArea.toFixed(2)} u²</strong></div>
+      <div class="fact-row"><span>Volume</span><strong>${m.volume.toFixed(2)} u³</strong></div>
+      <div class="fact-row"><span>Dimensions (W×H×D)</span><strong>${m.size.x.toFixed(2)} × ${m.size.y.toFixed(2)} × ${m.size.z.toFixed(2)}</strong></div>
     `;
   }
 
-  _updateTransformReadout(obj) {
-    const set = (id, val) => { const el = document.getElementById(id); if (el) el.textContent = val; };
-    if (!obj) {
-      set('tv-px', '0.00'); set('tv-py', '0.00'); set('tv-pz', '0.00');
-      set('tv-rx', '0.0°'); set('tv-ry', '0.0°'); set('tv-rz', '0.0°');
-      set('tv-sx', '1.00'); set('tv-sy', '1.00'); set('tv-sz', '1.00');
-      return;
-    }
-    const m = obj.mesh;
-    set('tv-px', m.position.x.toFixed(2)); set('tv-py', m.position.y.toFixed(2)); set('tv-pz', m.position.z.toFixed(2));
-    set('tv-rx', (m.rotation.x / DEG).toFixed(1) + '°'); set('tv-ry', (m.rotation.y / DEG).toFixed(1) + '°'); set('tv-rz', (m.rotation.z / DEG).toFixed(1) + '°');
-    set('tv-sx', m.scale.x.toFixed(2)); set('tv-sy', m.scale.y.toFixed(2)); set('tv-sz', m.scale.z.toFixed(2));
-  }
-
-  /* ---------- Appearance ---------- */
-  _bindAppearance() {
+  /* ---------- Display & Helpers ---------- */
+  _bindDisplayControls() {
     const applyMat = () => {
       const sel = [...this.objMgr.selected];
       if (!sel.length) return;
       const color = document.getElementById('ap-color').value;
       const opacity = parseFloat(document.getElementById('ap-opacity').value);
-      const metalness = parseFloat(document.getElementById('ap-metalness').value);
-      const roughness = parseFloat(document.getElementById('ap-roughness').value);
-
       for (const obj of sel) {
-        obj.mesh.traverse((child) => {
-          if (!child.isMesh || child.userData.isHelper) return;
-          const mat = child.material;
-          mat.color.set(color);
-          mat.opacity = opacity;
-          mat.userData.baseOpacity = opacity;
-          mat.transparent = opacity < 1 || ['transparent', 'xray'].includes(this.objMgr.currentRenderMode);
-          mat.metalness = metalness;
-          mat.roughness = roughness;
-          mat.needsUpdate = true;
+        obj.mesh.traverse((c) => {
+          if (!c.isMesh || c.userData.isHelper) return;
+          c.material.color.set(color);
+          c.material.opacity = opacity;
+          c.material.userData.baseOpacity = opacity;
+          c.material.transparent = opacity < 1 || ['transparent', 'xray'].includes(this.objMgr.currentRenderMode);
+          c.material.needsUpdate = true;
         });
       }
       this.objMgr.materialSettings.color = new THREE.Color(color).getHex();
     };
-
     document.getElementById('ap-color').addEventListener('input', applyMat);
-    document.getElementById('ap-color').addEventListener('change', () => this.objMgr.pushHistory());
     document.getElementById('ap-opacity').addEventListener('input', applyMat);
-    document.getElementById('ap-metalness').addEventListener('input', applyMat);
-    document.getElementById('ap-roughness').addEventListener('input', applyMat);
 
-    const modeMap = {
-      'rm-solid': 'solid',
-      'rm-wireframe': 'wireframe',
-      'rm-both': 'both',
-      'rm-transparent': 'transparent',
-      'rm-xray': 'xray',
-      'rm-flat': 'flat',
-      'rm-smooth': 'smooth',
+    const modes = {
+      'rm-solid': 'solid', 'rm-wireframe': 'wireframe', 'rm-both': 'both',
+      'rm-transparent': 'transparent', 'rm-xray': 'xray', 'rm-flat': 'flat', 'rm-smooth': 'smooth',
     };
-    const modeLabels = {
-      solid: 'Solid', wireframe: 'Wireframe', both: 'Solid+Wire',
-      transparent: 'Transparent', xray: 'X-Ray', flat: 'Flat', smooth: 'Smooth',
-    };
-    for (const [id, mode] of Object.entries(modeMap)) {
+    for (const [id, mode] of Object.entries(modes)) {
       document.getElementById(id).addEventListener('click', () => {
-        this._setSegmentActive('rm-', id);
+        document.querySelectorAll('#render-modes .seg-btn').forEach((b) => b.classList.toggle('active', b.id === id));
         this.objMgr.setRenderMode(mode);
-        this.btMode.textContent = `Mode: ${modeLabels[mode]}`;
       });
     }
 
-    // Lighting presets & intensity
-    document.getElementById('lg-default').addEventListener('click', () => {
-      this._setSegmentActive('lg-', 'lg-default');
-      this.core.setLighting('default');
-    });
-    document.getElementById('lg-bright').addEventListener('click', () => {
-      this._setSegmentActive('lg-', 'lg-bright');
-      this.core.setLighting('bright');
-    });
-    document.getElementById('lg-dramatic').addEventListener('click', () => {
-      this._setSegmentActive('lg-', 'lg-dramatic');
-      this.core.setLighting('dramatic');
-    });
-    document.getElementById('lg-intensity')?.addEventListener('input', (e) => {
-      this.core.setLighting(this.core.lightPreset, parseFloat(e.target.value));
-    });
-
-    // Shadows
-    document.getElementById('sh-on').addEventListener('click', () => {
-      this._setSegmentActive('sh-', 'sh-on');
-      this.core.setShadows(true);
-    });
-    document.getElementById('sh-off').addEventListener('click', () => {
-      this._setSegmentActive('sh-', 'sh-off');
-      this.core.setShadows(false);
-    });
-
-    // Visual overlays
     document.getElementById('ov-grid')?.addEventListener('change', (e) => this.core.setGridVisible(e.target.checked));
     document.getElementById('ov-axes')?.addEventListener('change', (e) => this.core.setAxesVisible(e.target.checked));
     document.getElementById('ov-edges')?.addEventListener('change', (e) => {
@@ -409,97 +500,40 @@ export class UI {
     });
     document.getElementById('ov-facepick')?.addEventListener('change', (e) => {
       this.core.faceHighlightMode = e.target.checked;
-      if (this.faceInfoEl) {
-        this.faceInfoEl.style.display = e.target.checked ? 'block' : 'none';
-        this.faceInfoEl.textContent = e.target.checked ? 'Face Pick Mode ON — Click any face on a 3D solid to highlight it.' : '';
-      }
-      if (!e.target.checked) {
-        this.objMgr.objects.forEach((o) => this.objMgr._removeHelperByKey(o, '__faceHighlight'));
-      }
+      this.faceInfoEl.hidden = !e.target.checked;
+      if (e.target.checked) this.faceInfoEl.textContent = 'Face Pick Mode ON — Click any face on a 3D shape to highlight it.';
+      else this.objMgr.objects.forEach((o) => this.objMgr._removeHelperByKey(o, '__faceHighlight'));
     });
+    document.getElementById('chk-snap')?.addEventListener('change', (e) => {
+      this.core.setSnapEnabled(e.target.checked, 0.5);
+      this.showToast(e.target.checked ? 'Auto Snap ON (0.5 grid)' : 'Auto Snap OFF');
+    });
+    document.getElementById('chk-shadows')?.addEventListener('change', (e) => this.core.setShadows(e.target.checked));
   }
 
-  _setSegmentActive(prefix, activeId) {
-    document.querySelectorAll(`[id^="${prefix}"]`).forEach((el) => {
-      el.classList.toggle('seg-active', el.id === activeId);
-      el.classList.toggle('tm-active', el.id === activeId);
-    });
-  }
-
-  /* ---------- Transform panel ---------- */
-  _bindTransform() {
+  /* ---------- Floating Transform HUD ---------- */
+  _bindTransformHUD() {
     document.getElementById('tm-translate').addEventListener('click', () => this._setTransformMode('translate'));
     document.getElementById('tm-rotate').addEventListener('click', () => this._setTransformMode('rotate'));
     document.getElementById('tm-scale').addEventListener('click', () => this._setTransformMode('scale'));
-
-    document.getElementById('ax-x').addEventListener('click', () => this._toggleAxis('x'));
-    document.getElementById('ax-y').addEventListener('click', () => this._toggleAxis('y'));
-    document.getElementById('ax-z').addEventListener('click', () => this._toggleAxis('z'));
-
-    // Quick exact angle rotation
-    document.querySelectorAll('[data-rot-step]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const obj = this.objMgr.selectedObject();
-        if (!obj) { this.showToast('Select an object first'); return; }
-        const deg = Number(btn.dataset.rotStep);
-        const axis = this.axisConstraint || 'y';
-        this.objMgr.rotateBy(obj, axis, deg * DEG);
-        this.showToast(`Rotated ${deg}° on ${axis.toUpperCase()}`);
-      });
-    });
-
-    // Snap grid toggle
-    document.getElementById('chk-snap')?.addEventListener('change', (e) => {
-      this.core.setSnapEnabled(e.target.checked, 0.5);
-      this.showToast(e.target.checked ? 'Grid snap enabled (0.5m)' : 'Grid snap disabled');
-    });
-
-    document.getElementById('btn-duplicate').addEventListener('click', () => this.objMgr.duplicateSelected());
-    document.getElementById('btn-delete').addEventListener('click', () => this.objMgr.deleteSelected());
-    document.getElementById('btn-reset-obj').addEventListener('click', () => {
-      const obj = this.objMgr.selectedObject();
-      if (!obj) return;
-      obj.mesh.position.set(0, 0.5, 0);
-      obj.mesh.rotation.set(0, 0, 0);
-      obj.mesh.scale.set(1, 1, 1);
-      obj.mesh.updateMatrixWorld(true);
-      this.objMgr.updateObjectTransform(obj);
-      this.objMgr.pushHistory();
-      this.onSelectionChanged();
-    });
+    document.getElementById('btn-hud-dup').addEventListener('click', () => this.objMgr.duplicateSelected());
+    document.getElementById('btn-hud-del').addEventListener('click', () => this.objMgr.deleteSelected());
+    document.getElementById('tool-slice').addEventListener('click', () => this.openSliceBar());
   }
 
   _setTransformMode(mode) {
     this.transformMode = mode;
     this.core.transformControls.setMode(mode);
     const id = mode === 'translate' ? 'tm-translate' : mode === 'rotate' ? 'tm-rotate' : 'tm-scale';
-    document.querySelectorAll('.tm-btn').forEach((b) => b.classList.toggle('tm-active', b.id === id));
-  }
-
-  _toggleAxis(axis) {
-    if (this.axisConstraint === axis) {
-      this.axisConstraint = null;
-      this.core.transformControls.showX = true;
-      this.core.transformControls.showY = true;
-      this.core.transformControls.showZ = true;
-    } else {
-      this.axisConstraint = axis;
-      this.core.transformControls.showX = axis === 'x';
-      this.core.transformControls.showY = axis === 'y';
-      this.core.transformControls.showZ = axis === 'z';
-    }
-    document.querySelectorAll('.ax-btn').forEach((el) => el.classList.toggle('active', el.id === `ax-${this.axisConstraint}`));
-  }
-
-  /* ---------- Interactive Cutting Plane Bar ---------- */
-  _bindSliceBar() {
-    const bar = document.getElementById('slice-bar');
-    if (!bar) return;
-    document.getElementById('sb-close').addEventListener('click', () => this.closeSliceBar());
-    document.getElementById('sb-axis').addEventListener('change', (e) => {
-      this.sliceState.axis = e.target.value;
-      this._updateSlicePreview();
+    ['tm-translate', 'tm-rotate', 'tm-scale'].forEach((k) => {
+      document.getElementById(k).classList.toggle('active', k === id);
     });
+  }
+
+  /* ---------- Slice Plane Bar ---------- */
+  _bindSliceBar() {
+    document.getElementById('sb-close').addEventListener('click', () => this.closeSliceBar());
+    document.getElementById('sb-axis').addEventListener('change', (e) => { this.sliceState.axis = e.target.value; this._updateSlicePreview(); });
     document.getElementById('sb-offset').addEventListener('input', (e) => {
       this.sliceState.offset = parseFloat(e.target.value);
       document.getElementById('sb-offset-val').textContent = this.sliceState.offset.toFixed(2);
@@ -510,14 +544,11 @@ export class UI {
       document.getElementById('sb-tilt-val').textContent = `${this.sliceState.tilt}°`;
       this._updateSlicePreview();
     });
-    document.getElementById('sb-keep').addEventListener('change', (e) => {
-      this.sliceState.keep = e.target.value;
-    });
+    document.getElementById('sb-keep').addEventListener('change', (e) => { this.sliceState.keep = e.target.value; });
     document.getElementById('sb-apply').addEventListener('click', () => {
       const obj = this.objMgr.selectedObject();
-      if (!obj) { this.showToast('Select an object to slice'); return; }
-      const n = this._currentSliceNormal();
-      this.objMgr.slice(obj, n, this.sliceState.offset, this.sliceState.keep);
+      if (!obj) { this.showToast('Select a shape to cut'); return; }
+      this.objMgr.slice(obj, this._currentSliceNormal(), this.sliceState.offset, this.sliceState.keep);
       this.closeSliceBar();
     });
   }
@@ -532,7 +563,7 @@ export class UI {
 
   openSliceBar() {
     const obj = this.objMgr.selectedObject();
-    if (!obj) { this.showToast('Select an object to slice first'); return; }
+    if (!obj) { this.showToast('Select a shape to slice first'); return; }
     const box = new THREE.Box3().setFromObject(obj.mesh);
     const center = box.getCenter(new THREE.Vector3());
     this.sliceState.offset = Number(center[this.sliceState.axis].toFixed(2));
@@ -556,56 +587,83 @@ export class UI {
     const label = document.getElementById('sb-shape');
     if (!obj || !label) return;
     const sec = this.objMgr.computeCrossSection(obj, n, this.sliceState.offset);
-    label.textContent = sec ? `Section: ${sec.shapeLabel} (${sec.area.toFixed(2)} u²)` : 'No intersection';
+    label.textContent = sec ? `Cross-section: ${sec.shapeLabel} (${sec.area.toFixed(2)} u²)` : 'No intersection';
   }
 
-  /* ---------- Viewport Quick View Buttons ---------- */
+  /* ---------- Camera View Buttons ---------- */
   _bindViewportHUD() {
     document.querySelectorAll('[data-cam-view]').forEach((btn) => {
       btn.addEventListener('click', () => this.core.setCameraView(btn.dataset.camView));
     });
+    document.getElementById('cam-persp').addEventListener('click', () => {
+      this.core.setCameraMode(false);
+      document.getElementById('cam-persp').classList.add('active');
+      document.getElementById('cam-ortho').classList.remove('active');
+    });
+    document.getElementById('cam-ortho').addEventListener('click', () => {
+      this.core.setCameraMode(true);
+      document.getElementById('cam-ortho').classList.add('active');
+      document.getElementById('cam-persp').classList.remove('active');
+    });
+    document.getElementById('btn-reset-cam').addEventListener('click', () => this.core.resetCamera());
   }
 
-  /* ---------- Modals: Export, Import, Save/Load Projects ---------- */
+  /* ---------- File Dropdown Menu ---------- */
+  _bindFileMenu() {
+    const btn = document.getElementById('btn-project-menu');
+    const menu = document.getElementById('project-menu');
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const willOpen = menu.hidden;
+      menu.hidden = !willOpen;
+      btn.setAttribute('aria-expanded', String(willOpen));
+    });
+    document.addEventListener('click', () => {
+      if (!menu.hidden) { menu.hidden = true; btn.setAttribute('aria-expanded', 'false'); }
+    });
+    menu.addEventListener('click', () => { menu.hidden = true; btn.setAttribute('aria-expanded', 'false'); });
+  }
+
+  /* ---------- Modals ---------- */
   _bindModals() {
-    // Export
     let exportFormat = 'stl';
-    document.getElementById('ef-stl').addEventListener('click', () => { exportFormat = 'stl'; this._setSegmentActive('ef-', 'ef-stl'); });
-    document.getElementById('ef-obj').addEventListener('click', () => { exportFormat = 'obj'; this._setSegmentActive('ef-', 'ef-obj'); });
-    document.getElementById('ef-glb').addEventListener('click', () => { exportFormat = 'glb'; this._setSegmentActive('ef-', 'ef-glb'); });
-    document.getElementById('ef-cancel').addEventListener('click', () => document.getElementById('export-modal').style.display = 'none');
+    const setExp = (fmt, id) => {
+      exportFormat = fmt;
+      ['ef-stl', 'ef-obj', 'ef-glb'].forEach((k) => document.getElementById(k).classList.toggle('active', k === id));
+    };
+    document.getElementById('ef-stl').addEventListener('click', () => setExp('stl', 'ef-stl'));
+    document.getElementById('ef-obj').addEventListener('click', () => setExp('obj', 'ef-obj'));
+    document.getElementById('ef-glb').addEventListener('click', () => setExp('glb', 'ef-glb'));
+    const closeExp = () => document.getElementById('export-modal').style.display = 'none';
+    document.getElementById('ef-cancel').addEventListener('click', closeExp);
+    document.getElementById('ef-close-x').addEventListener('click', closeExp);
     document.getElementById('ef-download').addEventListener('click', () => this._export(exportFormat));
 
-    // Import
-    document.getElementById('if-cancel').addEventListener('click', () => document.getElementById('import-modal').style.display = 'none');
+    const closeImp = () => document.getElementById('import-modal').style.display = 'none';
+    document.getElementById('if-cancel').addEventListener('click', closeImp);
+    document.getElementById('if-close-x').addEventListener('click', closeImp);
     document.getElementById('if-file').addEventListener('change', (e) => {
-      const f = e.target.files[0];
-      if (f) this._importFile(f);
+      if (e.target.files[0]) this._importFile(e.target.files[0]);
       e.target.value = '';
     });
 
-    // Projects modal
-    document.getElementById('pm-cancel')?.addEventListener('click', () => document.getElementById('projects-modal').style.display = 'none');
-    document.getElementById('pm-save-new')?.addEventListener('click', () => {
-      const nameInput = document.getElementById('pm-name');
-      const name = (nameInput.value.trim() || `Project ${new Date().toLocaleTimeString()}`);
-      this.saveNamedProject(name);
-      nameInput.value = '';
+    const closePm = () => document.getElementById('projects-modal').style.display = 'none';
+    document.getElementById('pm-cancel').addEventListener('click', closePm);
+    document.getElementById('pm-close-x').addEventListener('click', closePm);
+    document.getElementById('pm-save-new').addEventListener('click', () => {
+      const inp = document.getElementById('pm-name');
+      this.saveNamedProject(inp.value.trim() || `Scene ${new Date().toLocaleTimeString()}`);
+      inp.value = '';
       this._renderProjectsList();
     });
   }
 
   openExport() { document.getElementById('export-modal').style.display = 'flex'; }
   openImport() { document.getElementById('import-modal').style.display = 'flex'; }
-  openProjects() {
-    this._renderProjectsList();
-    document.getElementById('projects-modal').style.display = 'flex';
-  }
+  openProjects() { this._renderProjectsList(); document.getElementById('projects-modal').style.display = 'flex'; }
 
   _getSavedProjects() {
-    try {
-      return JSON.parse(localStorage.getItem(PROJECTS_KEY) || '[]');
-    } catch { return []; }
+    try { return JSON.parse(localStorage.getItem(PROJECTS_KEY) || '[]'); } catch { return []; }
   }
 
   saveNamedProject(name) {
@@ -619,50 +677,29 @@ export class UI {
 
   _renderProjectsList() {
     const wrap = document.getElementById('pm-list');
-    if (!wrap) return;
     const list = this._getSavedProjects();
-    if (!list.length) {
-      wrap.innerHTML = '<div class="prop-empty">No saved projects yet. Enter a name above to save your scene locally.</div>';
-      return;
-    }
+    if (!list.length) { wrap.innerHTML = '<div class="empty-state compact">No saved scenes yet.</div>'; return; }
     wrap.innerHTML = list.map((p) => `
       <div class="pm-row">
-        <div>
-          <strong>${this._escapeHtml(p.name)}</strong>
-          <div class="pm-meta">${p.count} objects • ${this._escapeHtml(p.savedAt)}</div>
-        </div>
+        <div><strong>${this._escapeHtml(p.name)}</strong><div class="pm-meta">${p.count} shapes · ${this._escapeHtml(p.savedAt)}</div></div>
         <div class="pm-actions">
-          <button class="tb-btn small" data-load-proj="${p.id}">Load</button>
-          <button class="tb-btn small danger" data-del-proj="${p.id}">Delete</button>
+          <button class="outline-btn small" data-load-proj="${p.id}">Open</button>
+          <button class="soft-btn small danger" data-del-proj="${p.id}">Delete</button>
         </div>
-      </div>
-    `).join('');
-
-    wrap.querySelectorAll('[data-load-proj]').forEach((b) => {
-      b.addEventListener('click', () => {
-        const p = this._getSavedProjects().find((x) => x.id === Number(b.dataset.loadProj));
-        if (p) {
-          this.objMgr.restore(p.state);
-          this.objMgr.pushHistory();
-          document.getElementById('projects-modal').style.display = 'none';
-          this.showToast(`Loaded "${p.name}"`);
-        }
-      });
-    });
-    wrap.querySelectorAll('[data-del-proj]').forEach((b) => {
-      b.addEventListener('click', () => {
-        const next = this._getSavedProjects().filter((x) => x.id !== Number(b.dataset.delProj));
-        localStorage.setItem(PROJECTS_KEY, JSON.stringify(next));
-        this._renderProjectsList();
-      });
-    });
+      </div>`).join('');
+    wrap.querySelectorAll('[data-load-proj]').forEach((b) => b.addEventListener('click', () => {
+      const p = this._getSavedProjects().find((x) => x.id === Number(b.dataset.loadProj));
+      if (p) { this.objMgr.restore(p.state); this.objMgr.pushHistory(); document.getElementById('projects-modal').style.display = 'none'; this.showToast(`Loaded "${p.name}"`); }
+    }));
+    wrap.querySelectorAll('[data-del-proj]').forEach((b) => b.addEventListener('click', () => {
+      localStorage.setItem(PROJECTS_KEY, JSON.stringify(this._getSavedProjects().filter((x) => x.id !== Number(b.dataset.delProj))));
+      this._renderProjectsList();
+    }));
   }
 
   _buildExportGroup(scope) {
     const g = new THREE.Group();
-    const sources = scope === 'selected' && this.objMgr.selected.size > 0
-      ? [...this.objMgr.selected]
-      : this.objMgr.objects;
+    const sources = scope === 'selected' && this.objMgr.selected.size > 0 ? [...this.objMgr.selected] : this.objMgr.objects;
     for (const o of sources) {
       o.mesh.traverse((c) => {
         if (c.isMesh && !c.userData.isHelper) {
@@ -680,56 +717,36 @@ export class UI {
   _downloadBlob(blob, filename) {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
-    a.href = url;
-    a.download = filename;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
+    a.href = url; a.download = filename;
+    document.body.appendChild(a); a.click(); a.remove();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
 
   _export(format) {
     const scope = document.getElementById('ef-scope')?.value || 'scene';
     const sources = scope === 'selected' ? [...this.objMgr.selected] : this.objMgr.objects;
-    if (!sources.length) {
-      this.showToast('Nothing to export — add an object first');
-      return;
-    }
-
-    const exportGroup = this._buildExportGroup(scope);
-    const baseName = sources.length === 1 ? sources[0].name.replace(/\s+/g, '_') : 'shapelab_scene';
-
+    if (!sources.length) { this.showToast('Add a shape before exporting'); return; }
+    const g = this._buildExportGroup(scope);
+    const base = sources.length === 1 ? sources[0].name.replace(/\s+/g, '_') : 'shapelab_scene';
     if (format === 'stl') {
-      const exporter = new STLExporter();
-      const result = exporter.parse(exportGroup, { binary: false });
-      this._downloadBlob(new Blob([result], { type: 'application/sla' }), `${baseName}.stl`);
-      this.objMgr.disposeObject3D(exportGroup);
+      const res = new STLExporter().parse(g, { binary: false });
+      this._downloadBlob(new Blob([res], { type: 'application/sla' }), `${base}.stl`);
+      this.objMgr.disposeObject3D(g);
       document.getElementById('export-modal').style.display = 'none';
-      this.showToast(`Exported ${baseName}.stl`);
+      this.showToast(`Exported ${base}.stl`);
     } else if (format === 'obj') {
-      const exporter = new OBJExporter();
-      const result = exporter.parse(exportGroup);
-      this._downloadBlob(new Blob([result], { type: 'text/plain' }), `${baseName}.obj`);
-      this.objMgr.disposeObject3D(exportGroup);
+      const res = new OBJExporter().parse(g);
+      this._downloadBlob(new Blob([res], { type: 'text/plain' }), `${base}.obj`);
+      this.objMgr.disposeObject3D(g);
       document.getElementById('export-modal').style.display = 'none';
-      this.showToast(`Exported ${baseName}.obj`);
-    } else if (format === 'glb') {
-      const exporter = new GLTFExporter();
-      exporter.parse(
-        exportGroup,
-        (binary) => {
-          this._downloadBlob(new Blob([binary], { type: 'model/gltf-binary' }), `${baseName}.glb`);
-          this.objMgr.disposeObject3D(exportGroup);
-          document.getElementById('export-modal').style.display = 'none';
-          this.showToast(`Exported ${baseName}.glb`);
-        },
-        (err) => {
-          console.error('GLB export error:', err);
-          this.showToast('GLB export failed');
-          this.objMgr.disposeObject3D(exportGroup);
-        },
-        { binary: true }
-      );
+      this.showToast(`Exported ${base}.obj`);
+    } else {
+      new GLTFExporter().parse(g, (bin) => {
+        this._downloadBlob(new Blob([bin], { type: 'model/gltf-binary' }), `${base}.glb`);
+        this.objMgr.disposeObject3D(g);
+        document.getElementById('export-modal').style.display = 'none';
+        this.showToast(`Exported ${base}.glb`);
+      }, () => { this.objMgr.disposeObject3D(g); this.showToast('Export failed'); }, { binary: true });
     }
   }
 
@@ -737,79 +754,45 @@ export class UI {
     const ext = file.name.split('.').pop().toLowerCase();
     const baseName = file.name.replace(/\.[^.]+$/, '');
     const reader = new FileReader();
-
     reader.onload = (e) => {
       try {
         if (ext === 'stl') {
           const geo = new STLLoader().parse(e.target.result);
-          geo.computeVertexNormals();
-          geo.computeBoundingBox();
+          geo.computeVertexNormals(); geo.computeBoundingBox();
           const c = geo.boundingBox.getCenter(new THREE.Vector3());
           geo.translate(-c.x, -geo.boundingBox.min.y, -c.z);
-          const mesh = new THREE.Mesh(geo, this.objMgr.createMaterial());
-          const obj = this.objMgr.addObject(mesh, baseName, { type: 'import' });
-          this.objMgr.select(obj);
-          this.core.focusObject(obj);
-          this.showToast(`Imported ${file.name}`);
+          const obj = this.objMgr.addObject(new THREE.Mesh(geo, this.objMgr.createMaterial()), baseName, { type: 'import' });
+          this.objMgr.select(obj); this.core.focusObject(obj);
         } else if (ext === 'obj') {
           const group = new OBJLoader().parse(e.target.result);
           const mat = this.objMgr.createMaterial();
           group.traverse((c) => { if (c.isMesh) c.material = mat.clone(); });
-          const box = new THREE.Box3().setFromObject(group);
-          group.position.y -= box.min.y;
+          group.position.y -= new THREE.Box3().setFromObject(group).min.y;
           const obj = this.objMgr.addObject(group, baseName, { type: 'import' });
-          this.objMgr.select(obj);
-          this.core.focusObject(obj);
-          this.showToast(`Imported ${file.name}`);
+          this.objMgr.select(obj); this.core.focusObject(obj);
         } else if (ext === 'gltf' || ext === 'glb') {
-          new GLTFLoader().parse(
-            e.target.result,
-            '',
-            (gltf) => {
-              const root = gltf.scene;
-              const box = new THREE.Box3().setFromObject(root);
-              root.position.y -= box.min.y;
-              const obj = this.objMgr.addObject(root, baseName, { type: 'import' });
-              this.objMgr.select(obj);
-              this.core.focusObject(obj);
-              this.showToast(`Imported ${file.name}`);
-            },
-            (err) => {
-              console.error(err);
-              this.showToast('Failed to parse GLTF/GLB file');
-            }
-          );
-        } else {
-          this.showToast('Unsupported format. Use .stl, .obj, .gltf, or .glb');
+          new GLTFLoader().parse(e.target.result, '', (gltf) => {
+            const root = gltf.scene;
+            root.position.y -= new THREE.Box3().setFromObject(root).min.y;
+            const obj = this.objMgr.addObject(root, baseName, { type: 'import' });
+            this.objMgr.select(obj); this.core.focusObject(obj);
+          });
         }
-      } catch (err) {
-        console.error('Import error:', err);
-        this.showToast('Failed to import model');
-      }
+        this.showToast(`Imported ${file.name}`);
+      } catch { this.showToast('Could not import file'); }
       document.getElementById('import-modal').style.display = 'none';
     };
-
     if (ext === 'obj') reader.readAsText(file);
     else reader.readAsArrayBuffer(file);
   }
 
-  /* ---------- Bottom bar ---------- */
   updateBottomBar() {
-    const obj = this.objMgr.selectedObject();
-    const coords = obj
-      ? `X: ${obj.mesh.position.x.toFixed(2)}  Y: ${obj.mesh.position.y.toFixed(2)}  Z: ${obj.mesh.position.z.toFixed(2)}`
-      : `X: 0.00  Y: 0.00  Z: 0.00`;
-    const view = this.core.isOrthographic ? 'Orthographic' : 'Perspective';
     const count = `Objects: ${this.objMgr.objects.length}`;
-    const key = `${coords}|${view}|${count}`;
-    if (key === this._lastBottomKey) return;
-    this._lastBottomKey = key;
-    this.btCoords.textContent = coords;
-    this.btView.textContent = view;
-    this.btCount.textContent = count;
+    if (count === this._lastStatusKey) return;
+    this._lastStatusKey = count;
+    if (this.btCount) this.btCount.textContent = count;
   }
 
-  /* ---------- Responsive Mobile/Tablet Drawers ---------- */
   _bindDrawers() {
     document.getElementById('toggle-left-sidebar')?.addEventListener('click', () => {
       document.querySelector('.sidebar.left').classList.toggle('drawer-open');
@@ -829,71 +812,33 @@ export class UI {
     this._toastTimer = setTimeout(() => t.classList.remove('show'), 2200);
   }
 
-  /* ---------- Keyboard Shortcuts ---------- */
   _bindKeyboard() {
     window.addEventListener('keydown', (e) => {
-      if (this.app.uceedActive) {
-        if (e.key === 'Escape') this.app.uceed.close();
-        return;
-      }
+      if (this.app.activeSection !== 'playground') return;
       if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA' || e.target.tagName === 'SELECT') return;
-      const obj = this.objMgr.selectedObject();
       const k = e.key.toLowerCase();
-
-      if ((e.ctrlKey || e.metaKey) && k === 'z') {
-        e.preventDefault();
-        if (e.shiftKey) this.redo();
-        else this.undo();
-      } else if ((e.ctrlKey || e.metaKey) && k === 'y') {
-        e.preventDefault();
-        this.redo();
-      } else if ((e.ctrlKey || e.metaKey) && k === 'd') {
-        e.preventDefault();
-        this.objMgr.duplicateSelected();
-      } else if ((e.ctrlKey || e.metaKey) && k === 's') {
-        e.preventDefault();
-        this.app.save();
-      } else if (k === 'delete' || k === 'backspace') {
-        e.preventDefault();
-        this.objMgr.deleteSelected();
-      } else if (k === 'f') {
-        e.preventDefault();
-        if (obj) this.core.focusObject(obj);
-        else this.core.resetCamera();
-      } else if (k === 'g') {
-        e.preventDefault();
-        this._setTransformMode('translate');
-      } else if (k === 'r') {
-        e.preventDefault();
-        this._setTransformMode('rotate');
-      } else if (k === 's' && !e.ctrlKey && !e.metaKey) {
-        e.preventDefault();
-        this._setTransformMode('scale');
-      } else if (['x', 'y', 'z'].includes(k)) {
-        e.preventDefault();
-        this._toggleAxis(k);
-      } else if (k === 'escape') {
-        this.objMgr.deselectAll();
-        this.closeSliceBar();
-      }
+      if ((e.ctrlKey || e.metaKey) && k === 'z') { e.preventDefault(); e.shiftKey ? this.redo() : this.undo(); }
+      else if ((e.ctrlKey || e.metaKey) && k === 'y') { e.preventDefault(); this.redo(); }
+      else if ((e.ctrlKey || e.metaKey) && k === 'd') { e.preventDefault(); this.objMgr.duplicateSelected(); }
+      else if ((e.ctrlKey || e.metaKey) && k === 's') { e.preventDefault(); this.app.save(); }
+      else if (k === 'delete' || k === 'backspace') { e.preventDefault(); this.objMgr.deleteSelected(); }
+      else if (k === 'f') { e.preventDefault(); const o = this.objMgr.selectedObject(); o ? this.core.focusObject(o) : this.core.resetCamera(); }
+      else if (k === 'g') { e.preventDefault(); this._setTransformMode('translate'); }
+      else if (k === 'r') { e.preventDefault(); this._setTransformMode('rotate'); }
+      else if (k === 's' && !e.ctrlKey && !e.metaKey) { e.preventDefault(); this._setTransformMode('scale'); }
+      else if (k === 'escape') { this.objMgr.deselectAll(); this.closeSliceBar(); }
     });
   }
 
   undo() {
-    if (this.objMgr.historyIndex <= 0) {
-      this.showToast('Nothing to undo');
-      return;
-    }
+    if (this.objMgr.historyIndex <= 0) { this.showToast('Nothing to undo'); return; }
     this.objMgr.historyIndex--;
     this.objMgr.restore(this.objMgr.history[this.objMgr.historyIndex]);
     this.showToast('Undo');
   }
 
   redo() {
-    if (this.objMgr.historyIndex >= this.objMgr.history.length - 1) {
-      this.showToast('Nothing to redo');
-      return;
-    }
+    if (this.objMgr.historyIndex >= this.objMgr.history.length - 1) { this.showToast('Nothing to redo'); return; }
     this.objMgr.historyIndex++;
     this.objMgr.restore(this.objMgr.history[this.objMgr.historyIndex]);
     this.showToast('Redo');

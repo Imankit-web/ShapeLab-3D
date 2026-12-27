@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import { CSG } from './csg.js';
 
 const DEG = Math.PI / 180;
-const PALETTE = [0x6ee7b7, 0x7c8df0, 0xfbbf24, 0xf472b6, 0x38bdf8, 0xa78bfa, 0xfb923c, 0x4ade80];
+const PALETTE = [0x6366F1, 0x3B82F6, 0x10B981, 0xF59E0B, 0xEC4899, 0x0EA5E9, 0x8B5CF6, 0xF97316];
 
 function mergeBufferGeometriesSimple(geos) {
   const nonIndexed = geos.map((g) => {
@@ -48,7 +48,7 @@ export class ObjectManager {
     this.showEdges = false;
     this.showOutlines = false;
     this.showFaceLabels = false;
-    this.materialSettings = { color: 0x6ee7b7, opacity: 1, metalness: 0.1, roughness: 0.55 };
+    this.materialSettings = { color: 0x6366F1, opacity: 1, metalness: 0.05, roughness: 0.6 };
 
     this.onSelectionChanged = () => {};
     this.onSceneChanged = () => {};
@@ -265,7 +265,7 @@ export class ObjectManager {
       const edges = new THREE.EdgesGeometry(obj.mesh.geometry, 25);
       const line = new THREE.LineSegments(
         edges,
-        new THREE.LineBasicMaterial({ color: 0x6ee7b7, transparent: true, opacity: 0.75 })
+        new THREE.LineBasicMaterial({ color: 0x4F46E5, transparent: true, opacity: 0.85 })
       );
       line.userData.isHelper = true;
       line.raycast = () => {};
@@ -926,7 +926,7 @@ export class ObjectManager {
           const line = new THREE.LineSegments(
             edges,
             new THREE.LineBasicMaterial({
-              color: xray ? 0x6ee7b7 : 0x0f172a,
+              color: xray ? 0x4F46E5 : 0x1E293B,
               transparent: true,
               opacity: xray ? 0.55 : 0.45,
               depthTest: !xray,
@@ -945,7 +945,7 @@ export class ObjectManager {
     const line = new THREE.LineSegments(
       geo,
       new THREE.LineBasicMaterial({
-        color: xray ? 0x6ee7b7 : 0xe2e8f0,
+        color: xray ? 0x4F46E5 : 0x1E293B,
         transparent: true,
         opacity: xray ? 0.55 : 0.55,
         depthTest: !xray,
@@ -966,7 +966,7 @@ export class ObjectManager {
         const edges = new THREE.EdgesGeometry(child.geometry, 18);
         const line = new THREE.LineSegments(
           edges,
-          new THREE.LineBasicMaterial({ color: 0xfbbf24, transparent: true, opacity: 0.9 })
+          new THREE.LineBasicMaterial({ color: 0x1E293B, transparent: true, opacity: 0.9 })
         );
         line.userData.isHelper = true;
         line.raycast = () => {};
@@ -984,7 +984,7 @@ export class ObjectManager {
     obj.mesh.traverse((child) => {
       if (child.isMesh && !child.userData.isHelper && child.geometry) {
         const outMat = new THREE.MeshBasicMaterial({
-          color: 0xffffff,
+          color: 0x4F46E5,
           side: THREE.BackSide,
           transparent: true,
           opacity: 0.35,
@@ -1116,7 +1116,7 @@ export class ObjectManager {
     const hMesh = new THREE.Mesh(
       hGeo,
       new THREE.MeshBasicMaterial({
-        color: 0xff6b6b,
+        color: 0xF59E0B,
         transparent: true,
         opacity: 0.72,
         side: THREE.DoubleSide,
@@ -1558,15 +1558,16 @@ export class ObjectManager {
         for (const cm of s.groupChildren) {
           root.add(this._deserializeMesh(cm));
         }
-      } else if (s.mesh) {
+      } else if (s.mesh || s.material) {
+        const matData = (s.mesh && s.mesh.material) || s.material;
         const isAnalytic = s.meta?.type && !['custom', 'import'].includes(s.meta.type);
         if (s.meta?.type === '2d-extrude') {
           const { geometry } = this._build2DGeometry(s.meta.subType, s.meta.size || 1, s.meta.depth || 0.4);
-          root = new THREE.Mesh(geometry, this._matFromSerializable(s.mesh.material));
+          root = new THREE.Mesh(geometry, this._matFromSerializable(matData));
         } else if (isAnalytic) {
           const { geometry } = this._buildGeometryForType(s.meta.type, s.meta.size || 1);
-          root = new THREE.Mesh(geometry, this._matFromSerializable(s.mesh.material));
-        } else {
+          root = new THREE.Mesh(geometry, this._matFromSerializable(matData));
+        } else if (s.mesh) {
           root = this._deserializeMesh(s.mesh);
         }
       }
@@ -1619,7 +1620,7 @@ export class ObjectManager {
 
   _matFromSerializable(s = {}) {
     return new THREE.MeshStandardMaterial({
-      color: new THREE.Color(s.color ?? 0x6ee7b7),
+      color: new THREE.Color(s.color ?? 0x6366F1),
       opacity: s.opacity ?? 1,
       transparent: (s.opacity ?? 1) < 1,
       metalness: s.metalness ?? 0.1,
