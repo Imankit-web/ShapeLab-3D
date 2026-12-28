@@ -101,12 +101,15 @@
             </div>
 
             <div class="floating-pill view-pill" role="toolbar" aria-label="Camera views">
-              <button class="pill-btn" data-cam-view="iso" title="Isometric view">Iso</button>
-              <button class="pill-btn" data-cam-view="front" title="Front view">Front</button>
-              <button class="pill-btn" data-cam-view="top" title="Top view">Top</button>
-              <button class="pill-btn" data-cam-view="right" title="Right side view">Side</button>
-              <button class="pill-btn" data-cam-view="back" title="Back view">Back</button>
-              <button class="pill-btn" data-cam-view="bottom" title="Bottom view">Bottom</button>
+              <button class="pill-btn" data-cam-view="iso" title="True Isometric (35.26°, 45°)">Iso</button>
+              <button class="pill-btn" data-cam-view="dimetric" title="Dimetric (2:1 pixel ratio)">Dimetric</button>
+              <button class="pill-btn" data-cam-view="trimetric" title="Trimetric projection">Trimetric</button>
+              <button class="pill-btn" data-cam-view="front" title="Front (+Z)">Front</button>
+              <button class="pill-btn" data-cam-view="back" title="Back (−Z)">Back</button>
+              <button class="pill-btn" data-cam-view="right" title="Right (+X)">Right</button>
+              <button class="pill-btn" data-cam-view="left" title="Left (−X)">Left</button>
+              <button class="pill-btn" data-cam-view="top" title="Top (+Y)">Top</button>
+              <button class="pill-btn" data-cam-view="bottom" title="Bottom (−Y)">Bottom</button>
               <span class="pill-sep"></span>
               <button class="pill-btn active" id="cam-persp" title="3D Perspective view">3D</button>
               <button class="pill-btn" id="cam-ortho" title="Flat Orthographic view">Flat</button>
@@ -145,6 +148,16 @@
             <span class="sb-shape" id="sb-shape">Cross-section: —</span>
             <button class="primary-btn small" id="sb-apply">Cut Solid</button>
             <button class="ghost-btn small" id="sb-close">Close</button>
+          </div>
+
+          <!-- Corner Orientation Indicator -->
+          <div class="orient-badge" id="orient-badge" title="Active camera viewing direction">
+            <span class="orient-dir" id="orient-dir">View: 3/4 Isometric</span>
+            <span class="orient-axes">
+              <b class="ax-x">+X Right</b>
+              <b class="ax-y">+Y Up</b>
+              <b class="ax-z">+Z Front</b>
+            </span>
           </div>
 
           <!-- Bottom Status Strip -->
@@ -246,18 +259,21 @@
           </div>
         </div>
         <div class="tool-pills" id="viz-tool-tabs" role="tablist">
-          <button class="hub-pill active" data-tool="shadows">Shadow &amp; Light</button>
+          <button class="hub-pill active" data-tool="views">3D View Modes</button>
+          <button class="hub-pill" data-tool="rubiks">Rubik's Cube</button>
+          <button class="hub-pill" data-tool="animals">Animal Views</button>
+          <button class="hub-pill" data-tool="paper">Paper Folding</button>
+          <button class="hub-pill" data-tool="camera">Camera &amp; Lens</button>
+          <button class="hub-pill" data-tool="shadows">Shadow &amp; Light</button>
           <button class="hub-pill" data-tool="slicing">Solid Slicing</button>
           <button class="hub-pill" data-tool="surface">Face Analysis</button>
           <button class="hub-pill" data-tool="whatif">What Happens If?</button>
-          <button class="hub-pill" data-tool="camera">Camera &amp; Lens</button>
           <button class="hub-pill" data-tool="perspective">Perspective Guides</button>
           <button class="hub-pill" data-tool="ortho">Orthographic Views</button>
           <button class="hub-pill" data-tool="assembly">3D Assembly</button>
           <button class="hub-pill" data-tool="dice">Cube &amp; Dice</button>
           <button class="hub-pill" data-tool="nets">Cube Net Folding</button>
           <button class="hub-pill" data-tool="painted">Painted Cube</button>
-          <button class="hub-pill" data-tool="paper">Paper Folding</button>
         </div>
         <div class="hub-stage" id="viz-tool-stage"></div>
       </div>
@@ -276,7 +292,11 @@
           <div class="score-badge" id="practice-score">Score: 0 · Streak: 0</div>
         </div>
         <div class="tool-pills" id="practice-tabs" role="tablist">
-          <button class="hub-pill active" data-mode="rotation">Mental Rotation</button>
+          <button class="hub-pill active" data-mode="rotation">Object Rotation</button>
+          <button class="hub-pill" data-mode="direction">Direction ID</button>
+          <button class="hub-pill" data-mode="animals">Animal Views</button>
+          <button class="hub-pill" data-mode="paper">Paper Folding</button>
+          <button class="hub-pill" data-mode="isometric">Isometric ID</button>
           <button class="hub-pill" data-mode="counting">Block Counting</button>
           <button class="hub-pill" data-mode="missing">Missing Views</button>
           <button class="hub-pill" data-mode="folding">Cube Folding</button>
@@ -373,12 +393,12 @@
       });
     }
   </script>
-  <!-- Three.js r160 ES Modules -->
+  <!-- Local Three.js r160 ES Modules (instant load, works offline!) -->
   <script type="importmap">
     {
       "imports": {
-        "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
-        "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
+        "three": "./vendor/three/build/three.module.js",
+        "three/addons/": "./vendor/three/examples/jsm/"
       }
     }
   </script>

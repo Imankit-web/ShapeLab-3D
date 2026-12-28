@@ -206,21 +206,40 @@ export class UI {
           <input type="range" id="pi-extrude" min="0.05" max="4" step="0.05" value="${meta.depth || 0.4}" />
         </div>` : ''}
 
+        <!-- Directional Move (along ±X, ±Y, ±Z) -->
+        <div class="prop-subhead"><span>Move Along Axis</span></div>
+        <div class="dir-nudge-grid">
+          <div class="dir-nudge-pair">
+            <button class="soft-btn" data-mv="x,-0.5" title="Move Left (−X)">−X</button>
+            <button class="soft-btn" data-mv="x,0.5" title="Move Right (+X)">+X</button>
+          </div>
+          <div class="dir-nudge-pair">
+            <button class="soft-btn" data-mv="y,-0.5" title="Move Down (−Y)">−Y</button>
+            <button class="soft-btn" data-mv="y,0.5" title="Move Up (+Y)">+Y</button>
+          </div>
+          <div class="dir-nudge-pair">
+            <button class="soft-btn" data-mv="z,-0.5" title="Move Back (−Z)">−Z</button>
+            <button class="soft-btn" data-mv="z,0.5" title="Move Front (+Z)">+Z</button>
+          </div>
+        </div>
+
         <!-- Simple Rotation Buttons -->
         <div class="prop-subhead">
-          <span>Quick Rotate</span>
+          <span>Rotate Around Axis</span>
           <select id="pi-rot-axis" style="font-size:11px;padding:1px 4px;border:1px solid var(--border);border-radius:5px;background:var(--bg);color:var(--text)">
-            <option value="y" selected>Around Y (Turn)</option>
-            <option value="x">Around X (Pitch)</option>
-            <option value="z">Around Z (Roll)</option>
+            <option value="y" selected>Y (Up / Turn)</option>
+            <option value="x">X (Right / Pitch)</option>
+            <option value="z">Z (Front / Roll)</option>
           </select>
         </div>
         <div class="rot-controls-row">
           <button class="soft-btn" data-rot="-90" title="Anticlockwise 90°">↺ 90°</button>
-          <button class="soft-btn" data-rot="-45" title="Anticlockwise 45°">↺ 45°</button>
           <button class="soft-btn" data-rot="45" title="Clockwise 45°">↻ 45°</button>
           <button class="soft-btn" data-rot="90" title="Clockwise 90°">↻ 90°</button>
-          <button class="soft-btn" data-rot="180" title="Flip 180°">180°</button>
+          <button class="soft-btn" data-rot="180" title="Turn 180°">180°</button>
+          <button class="soft-btn" data-rot="270" title="Turn 270°">270°</button>
+          <button class="soft-btn" data-rot="360" title="Full 360°">360°</button>
+          <button class="soft-btn" id="btn-rot-axis-beam" title="Highlight axis in 3D">Show Axis</button>
           <button class="soft-btn" id="btn-rot-reset" title="Reset rotation">Reset</button>
         </div>
 
@@ -359,12 +378,34 @@ export class UI {
     bindDirScale(sySlider, 'y');
     bindDirScale(szSlider, 'z');
 
+    // Directional move nudge buttons
+    this.propsBody.querySelectorAll('[data-mv]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const [axis, delta] = btn.dataset.mv.split(',');
+        this.objMgr.moveBy(obj, axis, parseFloat(delta));
+        this.core.highlightAxis(axis, obj.mesh.position);
+      });
+    });
+
+    // Axis highlight beam toggle
+    document.getElementById('btn-rot-axis-beam')?.addEventListener('click', (e) => {
+      const axis = document.getElementById('pi-rot-axis').value;
+      const active = e.target.classList.toggle('active');
+      this.core.highlightAxis(active ? axis : null, obj.mesh.position);
+    });
+    document.getElementById('pi-rot-axis')?.addEventListener('change', (e) => {
+      if (document.getElementById('btn-rot-axis-beam')?.classList.contains('active')) {
+        this.core.highlightAxis(e.target.value, obj.mesh.position);
+      }
+    });
+
     // Quick rotate buttons
     this.propsBody.querySelectorAll('[data-rot]').forEach((btn) => {
       btn.addEventListener('click', () => {
         const axis = document.getElementById('pi-rot-axis').value;
         const deg = Number(btn.dataset.rot);
         this.objMgr.rotateBy(obj, axis, deg * DEG);
+        this.core.highlightAxis(axis, obj.mesh.position);
         this.showToast(`Rotated ${deg > 0 ? '+' : ''}${deg}° around ${axis.toUpperCase()}`);
       });
     });
@@ -788,9 +829,13 @@ export class UI {
 
   updateBottomBar() {
     const count = `Objects: ${this.objMgr.objects.length}`;
-    if (count === this._lastStatusKey) return;
-    this._lastStatusKey = count;
+    const dir = this.core.getViewingDirectionLabel ? this.core.getViewingDirectionLabel() : '';
+    const key = `${count}|${dir}`;
+    if (key === this._lastStatusKey) return;
+    this._lastStatusKey = key;
     if (this.btCount) this.btCount.textContent = count;
+    const dirEl = document.getElementById('orient-dir');
+    if (dirEl && dir) dirEl.textContent = `View: ${dir}`;
   }
 
   _bindDrawers() {

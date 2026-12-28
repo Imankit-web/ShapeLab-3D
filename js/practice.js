@@ -1,6 +1,8 @@
-/* ShapeLab 3D — UCEED Practice Hub (9 Interactive Visual Quiz Modes) */
+/* ShapeLab 3D — UCEED Practice Hub (13 Direction-Aware Interactive Modes) */
 import * as THREE from 'three';
 import { createMiniViewport, disposeObjectTree, makeFaceTexture, addEdgeLines, projectVoxelsTo2D, voxelGridToSVG } from './mini-viewport.js';
+import { buildAnimalModel, ANIMAL_META, buildDirectionRing } from './animals.js';
+import { PaperFoldEngine, FOLD_PRESETS, renderPaperSVG } from './paper-fold.js';
 
 const DEG = Math.PI / 180;
 
@@ -47,6 +49,10 @@ export class PracticeHub {
     });
     const map = {
       rotation: () => this._renderMentalRotation(),
+      direction: () => this._renderDirectionID(),
+      animals: () => this._renderAnimalQuiz(),
+      paper: () => this._renderPaperQuiz(),
+      isometric: () => this._renderIsometricID(),
       counting: () => this._renderBlockCounting(),
       missing: () => this._renderMissingViews(),
       folding: () => this._renderCubeFolding(),
@@ -139,6 +145,209 @@ export class PracticeHub {
     });
     document.getElementById('pr-rot-new').addEventListener('click', next);
     next();
+  }
+
+  /* 1B. DIRECTION IDENTIFICATION */
+  _renderDirectionID() {
+    this.stage.innerHTML = `
+      <div class="lab-header">
+        <div><h2>Direction &amp; Axis Identification</h2><p>The cube starts facing <strong>+Z (Front)</strong> with <strong>A on Top (+Y)</strong>. Read the question carefully and answer before orbiting to verify.</p></div>
+        <button class="outline-btn small" id="pr-dir-new">New Question</button>
+      </div>
+      <div class="canvas-card"><div class="canvas-card-head"><strong id="pr-dir-q">—</strong><span>Drag to inspect</span></div><div class="canvas-box sm" id="pr-dir-3d"></div></div>
+      <div class="options-grid" id="pr-dir-opts"></div>
+      <div class="feedback-banner" id="pr-dir-fb">Remember: +X = Right, −X = Left, +Y = Up, −Y = Down, +Z = Front, −Z = Back.</div>
+    `;
+    const vp = this._vp(document.getElementById('pr-dir-3d'), { camPos: [4.2, 3.2, 4.4] });
+    vp.scene.add(new THREE.AxesHelper(2.4));
+    const labels = [
+      { idx: 0, l: 'R', bg: '#FEE2E2', name: 'Right (+X)' },
+      { idx: 1, l: 'L', bg: '#FFEDD5', name: 'Left (−X)' },
+      { idx: 2, l: 'T', bg: '#EEF2FF', name: 'Top (+Y)' },
+      { idx: 3, l: 'D', bg: '#FEF3C7', name: 'Bottom (−Y)' },
+      { idx: 4, l: 'F', bg: '#DCFCE7', name: 'Front (+Z)' },
+      { idx: 5, l: 'B', bg: '#DBEAFE', name: 'Back (−Z)' },
+    ];
+    const mats = labels.map((f) => new THREE.MeshStandardMaterial({ map: makeFaceTexture(f.l, f.bg, '#1E293B') }));
+    const cube = new THREE.Mesh(new THREE.BoxGeometry(1.8, 1.8, 1.8), mats);
+    vp.scene.add(cube);
+
+    const QUESTIONS = [
+      { q: 'Viewed from the positive X direction (+X), which face is directly visible?', ans: 'R', opts: ['R', 'L', 'F', 'T'], exp: '+X is the Right side of the coordinate system, showing face R.' },
+      { q: 'Viewed from the negative Z direction (−Z), which face is directly visible?', ans: 'B', opts: ['F', 'B', 'L', 'R'], exp: '−Z is behind the object (Back view), showing face B.' },
+      { q: 'If the cube rotates +90° around the vertical Y axis (from +Z toward +X), which face turns to the Front (+Z)?', ans: 'L', opts: ['L', 'R', 'T', 'D'], exp: 'Turning +90° CCW viewed from above brings the Left face (L) around to the Front (+Z).' },
+      { q: 'If viewed from directly above (+Y), which face do you see?', ans: 'T', opts: ['T', 'D', 'F', 'B'], exp: '+Y points straight Up, so looking down shows the Top face (T).' },
+    ];
+    let idx = 0; let answered = false;
+    const load = (i) => {
+      idx = i % QUESTIONS.length; answered = false; cube.rotation.set(0, 0, 0);
+      const q = QUESTIONS[idx];
+      document.getElementById('pr-dir-q').textContent = q.q;
+      document.getElementById('pr-dir-opts').innerHTML = q.opts.map((o) => `<button class="opt-text-btn" data-o="${o}">Face ${o}</button>`).join('');
+      document.getElementById('pr-dir-opts').querySelectorAll('.opt-text-btn').forEach((b) => b.addEventListener('click', () => {
+        if (answered) return; answered = true;
+        const ok = b.dataset.o === q.ans;
+        b.classList.add(ok ? 'correct' : 'wrong');
+        document.getElementById('pr-dir-opts').querySelector(`[data-o="${q.ans}"]`).classList.add('correct');
+        this._updateScore(ok);
+        const fb = document.getElementById('pr-dir-fb');
+        fb.className = `feedback-banner ${ok ? 'good' : 'bad'}`;
+        fb.innerHTML = `<strong>${ok ? 'Correct!' : `Answer: Face ${q.ans}.`}</strong> ${q.exp}`;
+      }));
+    };
+    document.getElementById('pr-dir-new').addEventListener('click', () => load(idx + 1));
+    load(0);
+  }
+
+  /* 1C. ANIMAL VIEWS QUIZ */
+  _renderAnimalQuiz() {
+    this.stage.innerHTML = `
+      <div class="lab-header">
+        <div><h2>Animal View Identification</h2><p>Which observation direction matches this exact 3D animal camera view?</p></div>
+        <button class="outline-btn small" id="pr-aq-new">New Animal</button>
+      </div>
+      <div class="canvas-card"><div class="canvas-card-head"><strong id="pr-aq-title">Identify the View Direction</strong></div><div class="canvas-box sm" id="pr-aq-3d"></div></div>
+      <div class="options-grid" id="pr-aq-opts"></div>
+      <div class="feedback-banner" id="pr-aq-fb">Look for head/beak (+Z Front), tail (−Z Back), and ear/wing orientation.</div>
+    `;
+    const vp = this._vp(document.getElementById('pr-aq-3d'), { camPos: [0, 1.2, 5], target: [0, 0.85, 0], grid: true });
+    const ring = buildDirectionRing(); ring.visible = false; vp.scene.add(ring);
+    let model = null; let answered = false;
+    const SPECIES = Object.keys(ANIMAL_META);
+    const VIEWS = [
+      { key: 'front', label: 'Front (+Z)', pos: [0, 1.0, 5.2] },
+      { key: 'back', label: 'Back (−Z)', pos: [0, 1.0, -5.2] },
+      { key: 'left', label: 'Left Side (−X)', pos: [-5.2, 1.0, 0] },
+      { key: 'right', label: 'Right Side (+X)', pos: [5.2, 1.0, 0] },
+      { key: 'top', label: 'Top (+Y)', pos: [0, 6.2, 0.01] },
+    ];
+    const next = () => {
+      answered = false; ring.visible = false;
+      if (model) { vp.scene.remove(model); disposeObjectTree(model); }
+      const sp = SPECIES[Math.floor(Math.random() * SPECIES.length)];
+      const target = VIEWS[Math.floor(Math.random() * VIEWS.length)];
+      model = buildAnimalModel(sp); vp.scene.add(model);
+      vp.camera.position.set(...target.pos); vp.controls.target.set(0, 0.85, 0); vp.controls.update();
+      document.getElementById('pr-aq-title').textContent = `${ANIMAL_META[sp].name} — Which view is this?`;
+      const opts = [target, ...VIEWS.filter((v) => v.key !== target.key).sort(() => Math.random() - 0.5).slice(0, 3)].sort(() => Math.random() - 0.5);
+      document.getElementById('pr-aq-opts').innerHTML = opts.map((o) => `<button class="opt-text-btn" data-k="${o.key}">${o.label}</button>`).join('');
+      document.getElementById('pr-aq-opts').querySelectorAll('.opt-text-btn').forEach((b) => b.addEventListener('click', () => {
+        if (answered) return; answered = true; ring.visible = true;
+        const ok = b.dataset.k === target.key;
+        b.classList.add(ok ? 'correct' : 'wrong');
+        document.getElementById('pr-aq-opts').querySelector(`[data-k="${target.key}"]`).classList.add('correct');
+        this._updateScore(ok);
+        const fb = document.getElementById('pr-aq-fb');
+        fb.className = `feedback-banner ${ok ? 'good' : 'bad'}`;
+        fb.innerHTML = `<strong>${ok ? 'Correct!' : `That was ${target.label}.`}</strong> ${ANIMAL_META[sp].tip}`;
+      }));
+    };
+    document.getElementById('pr-aq-new').addEventListener('click', next);
+    next();
+  }
+
+  /* 1D. PAPER FOLDING & PUNCH QUIZ (Real Math!) */
+  _renderPaperQuiz() {
+    this.stage.innerHTML = `
+      <div class="lab-header">
+        <div><h2>Paper Folding &amp; Punch Quiz</h2><p id="pr-pq-desc">A square paper is folded and punched. Pick the exact <strong>unfolded pattern</strong>!</p></div>
+        <button class="outline-btn small" id="pr-pq-new">New Puzzle</button>
+      </div>
+      <div class="canvas-card"><div class="canvas-card-head"><strong>Folded Sheet With Punch</strong></div><div class="svg-stage" id="pr-pq-folded"></div></div>
+      <div class="options-grid" id="pr-pq-opts"></div>
+      <div class="feedback-banner" id="pr-pq-fb">Trace each punch backward across every crease line!</div>
+    `;
+    const PRESETS = ['horizontal', 'vertical', 'quarter', 'diagonal', 'horizDiag'];
+    let answered = false;
+    const next = () => {
+      answered = false;
+      const pk = PRESETS[Math.floor(Math.random() * PRESETS.length)];
+      const eng = new PaperFoldEngine(); eng.loadPreset(pk);
+      const pts = pk === 'diagonal' ? [[0.45, 0.25]] : pk === 'quarter' ? [[0.52, 0.52]] : pk === 'horizDiag' ? [[-0.25, 0.6]] : pk === 'vertical' ? [[0.52, 0.35]] : [[0.42, 0.52]];
+      eng.addHole(pts[0][0], pts[0][1], 'circle');
+      document.getElementById('pr-pq-desc').innerHTML = `A square sheet receives a <strong>${FOLD_PRESETS[pk].name}</strong> and 1 hole punch. Choose the exact unfolded sheet:`;
+      document.getElementById('pr-pq-folded').innerHTML = renderPaperSVG(eng, 190);
+
+      // Build 1 true unfolded + 3 plausible distractors
+      const trueEng = new PaperFoldEngine(); trueEng.loadPreset(pk); trueEng.addHole(pts[0][0], pts[0][1], 'circle'); trueEng.unfoldAll();
+      const d1 = new PaperFoldEngine(); d1.loadPreset(pk); d1.addHole(pts[0][0] * 0.6, pts[0][1] * 0.8, 'circle'); d1.unfoldAll();
+      const d2 = new PaperFoldEngine(); d2.loadPreset('horizontal'); d2.addHole(pts[0][0], pts[0][1], 'circle'); d2.unfoldAll();
+      const d3 = new PaperFoldEngine(); d3.loadPreset('vertical'); d3.addHole(pts[0][0], pts[0][1], 'circle'); d3.unfoldAll();
+      const pool = [{ ok: true, e: trueEng }, { ok: false, e: d1 }, { ok: false, e: d2 }, { ok: false, e: d3 }].sort(() => Math.random() - 0.5);
+      const ansIdx = pool.findIndex((p) => p.ok);
+
+      document.getElementById('pr-pq-opts').innerHTML = pool.map((p, i) => `<button class="opt-card" data-i="${i}"><span class="opt-letter">${'ABCD'[i]}</span>${renderPaperSVG(p.e, 118)}</button>`).join('');
+      document.getElementById('pr-pq-opts').querySelectorAll('.opt-card').forEach((b) => b.addEventListener('click', () => {
+        if (answered) return; answered = true;
+        const ok = +b.dataset.i === ansIdx;
+        b.classList.add(ok ? 'correct' : 'wrong');
+        document.getElementById('pr-pq-opts').querySelectorAll('.opt-card')[ansIdx].classList.add('correct');
+        this._updateScore(ok);
+        const fb = document.getElementById('pr-pq-fb');
+        fb.className = `feedback-banner ${ok ? 'good' : 'bad'}`;
+        fb.innerHTML = `<strong>${ok ? 'Correct!' : `Answer: Option ${'ABCD'[ansIdx]}.`}</strong> Unfolding mirrors the punch across each fold crease in reverse order (${trueEng.getVisibleHoles().length} holes total).`;
+      }));
+    };
+    document.getElementById('pr-pq-new').addEventListener('click', next);
+    next();
+  }
+
+  /* 1E. ISOMETRIC IDENTIFICATION */
+  _renderIsometricID() {
+    this.stage.innerHTML = `
+      <div class="lab-header">
+        <div><h2>Isometric Identification</h2><p>Match the 3D <strong>isometric view</strong> to the given Front, Side, and Top orthographic projections.</p></div>
+        <button class="outline-btn small" id="pr-iso-new">New Question</button>
+      </div>
+      <div class="lab-trio" id="pr-iso-given"></div>
+      <div class="options-grid" id="pr-iso-opts"></div>
+      <div class="feedback-banner" id="pr-iso-fb">Compare block heights across all three orthographic views before choosing!</div>
+    `;
+    const CLUSTERS = [
+      [[0,0,0],[1,0,0],[2,0,0],[0,1,0],[0,2,0]],
+      [[0,0,0],[1,0,0],[1,0,1],[1,0,2],[1,1,1],[1,2,1]],
+      [[0,0,0],[1,0,0],[2,0,0],[2,1,0],[0,0,1],[0,0,2]],
+      [[0,0,2],[1,0,2],[2,0,2],[2,1,2],[2,0,1],[2,0,0]],
+    ];
+    let answered = false;
+    const render = () => {
+      answered = false;
+      this.viewports.forEach((v) => v.dispose()); this.viewports = [];
+      const ansIdx = Math.floor(Math.random() * 4);
+      const targetVoxels = CLUSTERS[ansIdx];
+      document.getElementById('pr-iso-given').innerHTML = [
+        ['front', 'Front (+Z)'], ['side', 'Right Side (+X)'], ['top', 'Top (+Y)'],
+      ].map(([k, l]) => `<div class="proj-card"><div class="canvas-card-head"><strong>${l}</strong></div>${voxelGridToSVG(projectVoxelsTo2D(targetVoxels, k), l, 92)}</div>`).join('');
+
+      document.getElementById('pr-iso-opts').innerHTML = CLUSTERS.map((_, i) => `
+        <div class="opt-card" data-i="${i}" style="padding:6px">
+          <span class="opt-letter">${'ABCD'[i]}</span>
+          <div id="pr-iso-c-${i}" style="width:100%;height:120px;border-radius:8px;overflow:hidden"></div>
+        </div>`).join('');
+
+      CLUSTERS.forEach((vox, i) => {
+        const vp = this._vp(document.getElementById(`pr-iso-c-${i}`), { camPos: [4.2, 3.5, 4.2], ortho: true, orthoSize: 4.8 });
+        vp.controls.enableRotate = false; vp.controls.enableZoom = false;
+        const box = new THREE.BoxGeometry(0.95, 0.95, 0.95);
+        vox.forEach(([x, y, z]) => {
+          const m = new THREE.Mesh(box, new THREE.MeshStandardMaterial({ color: [0x6366F1, 0x10B981, 0xF59E0B][y] }));
+          m.position.set(x - 1, y - 0.5, z - 1); addEdgeLines(m); vp.scene.add(m);
+        });
+      });
+
+      document.getElementById('pr-iso-opts').querySelectorAll('.opt-card').forEach((card) => card.addEventListener('click', () => {
+        if (answered) return; answered = true;
+        const ok = +card.dataset.i === ansIdx;
+        card.classList.add(ok ? 'correct' : 'wrong');
+        document.getElementById('pr-iso-opts').querySelectorAll('.opt-card')[ansIdx].classList.add('correct');
+        this._updateScore(ok);
+        const fb = document.getElementById('pr-iso-fb');
+        fb.className = `feedback-banner ${ok ? 'good' : 'bad'}`;
+        fb.innerHTML = `<strong>${ok ? 'Correct!' : `Answer: Option ${'ABCD'[ansIdx]}.`}</strong> Notice how the tallest stack and L-arm align across Front, Side, and Top views.`;
+      }));
+    };
+    document.getElementById('pr-iso-new').addEventListener('click', render);
+    render();
   }
 
   /* 2. BLOCK COUNTING */

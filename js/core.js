@@ -119,10 +119,13 @@ export class Core {
     this.gridMajor.name = '__grid__';
     this.scene.add(this.gridMajor);
 
-    // Labeled 3D axes
-    this.axesGroup = this._buildLabeledAxes(3.0);
+    // Labeled ±X, ±Y, ±Z 3D axes with directional names
+    this.axesGroup = this._buildLabeledAxes(3.2);
     this.axesGroup.name = '__axes__';
     this.scene.add(this.axesGroup);
+
+    // Highlighted rotation axis beam (shown when user picks X / Y / Z)
+    this.axisHighlightBeam = null;
 
     // Cutting plane preview helper
     this.cuttingPlaneHelper = this._buildCuttingPlaneHelper();
@@ -163,32 +166,72 @@ export class Core {
     this._rafId = requestAnimationFrame(this._animate);
   }
 
-  _buildLabeledAxes(length = 3.0) {
+  _buildLabeledAxes(length = 3.2) {
     const group = new THREE.Group();
-    const axes = new THREE.AxesHelper(length);
-    axes.position.y = 0.005;
-    group.add(axes);
+    const makeLine = (from, to, color, dashed = false) => {
+      const geo = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(...from), new THREE.Vector3(...to)]);
+      const mat = dashed
+        ? new THREE.LineDashedMaterial({ color, dashSize: 0.14, gapSize: 0.1, transparent: true, opacity: 0.55 })
+        : new THREE.LineBasicMaterial({ color });
+      const line = new THREE.Line(geo, mat);
+      if (dashed) line.computeLineDistances();
+      return line;
+    };
 
-    const makeLabel = (text, color, pos) => {
+    // Positive solid axes
+    group.add(makeLine([0, 0.006, 0], [length, 0.006, 0], 0xDC2626));
+    group.add(makeLine([0, 0, 0], [0, length, 0], 0x059669));
+    group.add(makeLine([0, 0.006, 0], [0, 0.006, length], 0x2563EB));
+    // Negative dashed axes
+    group.add(makeLine([0, 0.006, 0], [-length * 0.85, 0.006, 0], 0xDC2626, true));
+    group.add(makeLine([0, 0, 0], [0, -length * 0.55, 0], 0x059669, true));
+    group.add(makeLine([0, 0.006, 0], [0, 0.006, -length * 0.85], 0x2563EB, true));
+
+    const makeLabel = (text, color, pos, w = 140, scaleW = 0.92) => {
       const canvas = document.createElement('canvas');
-      canvas.width = 64; canvas.height = 64;
+      canvas.width = w; canvas.height = 44;
       const ctx = canvas.getContext('2d');
+      ctx.fillStyle = 'rgba(255,255,255,0.88)';
+      ctx.beginPath(); ctx.roundRect(2, 4, w - 4, 36, 10); ctx.fill();
+      ctx.strokeStyle = color; ctx.lineWidth = 2; ctx.stroke();
       ctx.fillStyle = color;
-      ctx.font = 'bold 38px Inter, system-ui, sans-serif';
+      ctx.font = 'bold 20px Inter, system-ui, sans-serif';
       ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-      ctx.fillText(text, 32, 34);
+      ctx.fillText(text, w / 2, 23);
       const tex = new THREE.CanvasTexture(canvas);
       const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true, depthTest: false }));
       sprite.position.copy(pos);
-      sprite.scale.set(0.42, 0.42, 1);
+      sprite.scale.set(scaleW, 0.3, 1);
       sprite.renderOrder = 999;
       return sprite;
     };
 
-    group.add(makeLabel('X', '#DC2626', new THREE.Vector3(length + 0.3, 0.04, 0)));
-    group.add(makeLabel('Y', '#059669', new THREE.Vector3(0, length + 0.3, 0)));
-    group.add(makeLabel('Z', '#2563EB', new THREE.Vector3(0, 0.04, length + 0.3)));
+    group.add(makeLabel('+X Right', '#DC2626', new THREE.Vector3(length + 0.52, 0.05, 0)));
+    group.add(makeLabel('−X Left', '#DC2626', new THREE.Vector3(-length * 0.85 - 0.5, 0.05, 0)));
+    group.add(makeLabel('+Y Up', '#059669', new THREE.Vector3(0, length + 0.32, 0), 110, 0.72));
+    group.add(makeLabel('−Y Down', '#059669', new THREE.Vector3(0, -length * 0.55 - 0.28, 0), 120, 0.8));
+    group.add(makeLabel('+Z Front', '#2563EB', new THREE.Vector3(0, 0.05, length + 0.52)));
+    group.add(makeLabel('−Z Back', '#2563EB', new THREE.Vector3(0, 0.05, -length * 0.85 - 0.5)));
     return group;
+  }
+
+  highlightAxis(axis, origin = new THREE.Vector3(0, 0.5, 0)) {
+    if (this.axisHighlightBeam) {
+      this.scene.remove(this.axisHighlightBeam);
+      this.axisHighlightBeam.geometry.dispose();
+      this.axisHighlightBeam.material.dispose();
+      this.axisHighlightBeam = null;
+    }
+    if (!axis) return;
+    const color = axis === 'x' ? 0xDC2626 : axis === 'y' ? 0x059669 : 0x2563EB;
+    const geo = new THREE.CylinderGeometry(0.032, 0.032, 8, 12);
+    if (axis === 'x') geo.rotateZ(Math.PI / 2);
+    else if (axis === 'z') geo.rotateX(Math.PI / 2);
+    const mat = new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.72, depthTest: false });
+    this.axisHighlightBeam = new THREE.Mesh(geo, mat);
+    this.axisHighlightBeam.position.copy(origin);
+    this.axisHighlightBeam.renderOrder = 950;
+    this.scene.add(this.axisHighlightBeam);
   }
 
   _buildCuttingPlaneHelper() {
@@ -338,10 +381,23 @@ export class Core {
 
   setCameraView(view) {
     const target = this.controls.target.clone();
-    const dist = Math.max(this.activeCamera.position.distanceTo(target), 5.2);
+    const dist = Math.max(this.activeCamera.position.distanceTo(target), 6.0);
+    // Exact mathematical axonometric angles
+    const deg = Math.PI / 180;
+    const fromAngles = (azDeg, elDeg) => new THREE.Vector3(
+      Math.cos(elDeg * deg) * Math.sin(azDeg * deg),
+      Math.sin(elDeg * deg),
+      Math.cos(elDeg * deg) * Math.cos(azDeg * deg)
+    ).normalize();
+
+    const orthoViews = new Set(['iso', 'dimetric', 'trimetric', 'front', 'back', 'left', 'right', 'top', 'bottom']);
     const dirs = {
-      iso: new THREE.Vector3(1, 0.85, 1).normalize(),
-      threeQuarter: new THREE.Vector3(1.1, 0.6, 1.4).normalize(),
+      iso: fromAngles(45, Math.atan(1 / Math.SQRT2) * 180 / Math.PI),     // true 35.264° / 45° equal foreshortening
+      dimetric: fromAngles(26.565, 24.095),                               // exact 2:1 dimetric axonometric
+      trimetric: fromAngles(58, 28),                                      // 3 unequal axis scales
+      threeQuarter: fromAngles(38, 22),
+      bird: fromAngles(15, 78),
+      worm: fromAngles(35, -18),
       front: new THREE.Vector3(0, 0, 1),
       back: new THREE.Vector3(0, 0, -1),
       right: new THREE.Vector3(1, 0, 0),
@@ -349,10 +405,29 @@ export class Core {
       top: new THREE.Vector3(0, 1, 0.001).normalize(),
       bottom: new THREE.Vector3(0, -1, 0.001).normalize(),
     };
+    const useOrtho = orthoViews.has(view);
+    if (useOrtho !== this.isOrthographic) {
+      this.setCameraMode(useOrtho);
+      document.getElementById('cam-ortho')?.classList.toggle('active', useOrtho);
+      document.getElementById('cam-persp')?.classList.toggle('active', !useOrtho);
+    }
     const dir = dirs[view] || dirs.iso;
     this.activeCamera.position.copy(target).addScaledVector(dir, dist);
     this.activeCamera.lookAt(target);
     this.controls.update();
+    this._currentViewName = view;
+  }
+
+  getViewingDirectionLabel() {
+    const dir = this.activeCamera.position.clone().sub(this.controls.target).normalize();
+    const ax = Math.abs(dir.x), ay = Math.abs(dir.y), az = Math.abs(dir.z);
+    if (ay > 0.85) return dir.y > 0 ? 'Top (+Y)' : 'Bottom (−Y)';
+    if (ax > 0.85) return dir.x > 0 ? 'Right (+X)' : 'Left (−X)';
+    if (az > 0.85) return dir.z > 0 ? 'Front (+Z)' : 'Back (−Z)';
+    if (dir.y > 0.65) return "Bird's-Eye";
+    if (dir.y < -0.15) return "Worm's-Eye";
+    const h = `${dir.z >= 0 ? 'Front' : 'Back'}-${dir.x >= 0 ? 'Right' : 'Left'}`;
+    return `${h} ${this.isOrthographic ? '(Ortho)' : '(3D)'}`;
   }
 
   resetCamera() {

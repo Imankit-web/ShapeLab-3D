@@ -1,7 +1,10 @@
-/* ShapeLab 3D — Visualisation Tools Hub (12 Interactive Educational Labs for UCEED) */
+/* ShapeLab 3D — Visualisation Tools Hub (15 Interactive Educational Labs for UCEED) */
 import * as THREE from 'three';
 import { CSG } from './csg.js';
 import { createMiniViewport, disposeObjectTree, makeFaceTexture, addEdgeLines } from './mini-viewport.js';
+import { buildAnimalModel, ANIMAL_META, buildDirectionRing } from './animals.js';
+import { RubiksCubeEngine } from './rubiks.js';
+import { PaperFoldEngine, FOLD_PRESETS, FOLD_DEFS, renderPaperSVG } from './paper-fold.js';
 
 const DEG = Math.PI / 180;
 
@@ -9,9 +12,10 @@ export class VizTools {
   constructor(app) {
     this.app = app;
     this.stage = document.getElementById('viz-tool-stage');
-    this.activeTool = 'shadows';
+    this.activeTool = 'views';
     this.viewports = [];
     this.timers = [];
+    this._rubiks = null;
     this._mounted = false;
 
     document.querySelectorAll('#viz-tool-tabs .hub-pill').forEach((btn) => {
@@ -27,6 +31,9 @@ export class VizTools {
       b.classList.toggle('active', b.dataset.tool === tool);
     });
     const map = {
+      views: () => this._renderViewModes(),
+      rubiks: () => this._renderRubiks(),
+      animals: () => this._renderAnimals(),
       shadows: () => this._renderShadows(),
       slicing: () => this._renderSlicing(),
       surface: () => this._renderSurfaceAnalysis(),
@@ -40,10 +47,11 @@ export class VizTools {
       painted: () => this._renderPaintedCube(),
       paper: () => this._renderPaperFolding(),
     };
-    (map[tool] || map.shadows)();
+    (map[tool] || map.views)();
   }
 
   cleanup() {
+    if (this._rubiks) { this._rubiks.dispose(); this._rubiks = null; }
     for (const vp of this.viewports) vp.dispose();
     this.viewports = [];
     for (const t of this.timers) clearInterval(t);
@@ -55,6 +63,281 @@ export class VizTools {
     const vp = createMiniViewport(el, opts);
     this.viewports.push(vp);
     return vp;
+  }
+
+  /* =========================================================
+   * 0A. ADVANCED 3D VIEW MODES (Isometric, Dimetric, Trimetric + 4-View Compare)
+   * ========================================================= */
+  _renderViewModes() {
+    this.stage.innerHTML = `
+      <div class="lab-header">
+        <div>
+          <h2>Advanced 3D View Modes</h2>
+          <p>Compare mathematically exact <strong>Isometric, Dimetric, and Trimetric</strong> projections alongside standard orthographic and perspective views.</p>
+        </div>
+        <div class="ctrl-row">
+          <button class="soft-btn" id="vm-compare">4-View Compare</button>
+          <button class="outline-btn small" id="vm-reset">Reset View</button>
+        </div>
+      </div>
+      <div class="ctrl-row" id="vm-btns">
+        ${[
+          ['iso', 'Isometric'], ['dimetric', 'Dimetric'], ['trimetric', 'Trimetric'],
+          ['persp', 'Perspective'], ['ortho', 'Orthographic'], ['threeQuarter', '3/4 View'],
+          ['front', 'Front (+Z)'], ['back', 'Back (−Z)'], ['left', 'Left (−X)'], ['right', 'Right (+X)'],
+          ['top', 'Top (+Y)'], ['bottom', 'Bottom (−Y)'], ['bird', "Bird's-Eye"], ['worm', "Worm's-Eye"],
+        ].map(([k, l]) => `<button class="soft-btn ${k === 'iso' ? 'active' : ''}" data-v="${k}">${l}</button>`).join('')}
+      </div>
+      <div class="canvas-card" id="vm-single-card">
+        <div class="canvas-card-head"><strong id="vm-title">Isometric View (Orthographic · 35.264° / 45°)</strong><span id="vm-dir">Equal visual scale on X, Y, Z</span></div>
+        <div class="canvas-box" id="vm-vp"></div>
+      </div>
+      <div class="lab-quad" id="vm-quad" style="display:none">
+        <div class="canvas-card"><div class="canvas-card-head"><strong>Isometric (35.26° / 45°)</strong></div><div class="canvas-box xs" id="vm-q1"></div></div>
+        <div class="canvas-card"><div class="canvas-card-head"><strong>Dimetric (24.1° / 26.6°)</strong></div><div class="canvas-box xs" id="vm-q2"></div></div>
+        <div class="canvas-card"><div class="canvas-card-head"><strong>Trimetric (28° / 58°)</strong></div><div class="canvas-box xs" id="vm-q3"></div></div>
+        <div class="canvas-card"><div class="canvas-card-head"><strong>Perspective (3D)</strong></div><div class="canvas-box xs" id="vm-q4"></div></div>
+      </div>
+      <div class="feedback-banner info" id="vm-explain"><strong>Isometric View:</strong> All three principal axes (X, Y, Z) are foreshortened equally at 120° apart — ideal for engineering and UCEED block puzzles.</div>
+    `;
+
+    const buildSample = (vp) => {
+      vp.scene.add(new THREE.AxesHelper(2.6));
+      vp.scene.add(new THREE.GridHelper(8, 8, 0xCBD5E1, 0xE2E8F0));
+      const g = new THREE.Group();
+      const base = new THREE.Mesh(new THREE.BoxGeometry(2.0, 0.8, 1.4), new THREE.MeshStandardMaterial({ color: 0x6366F1, roughness: 0.45 }));
+      base.position.set(0, 0.4, 0); addEdgeLines(base);
+      const pillar = new THREE.Mesh(new THREE.BoxGeometry(0.8, 1.5, 0.8), new THREE.MeshStandardMaterial({ color: 0x10B981, roughness: 0.45 }));
+      pillar.position.set(-0.55, 1.55, -0.25); addEdgeLines(pillar);
+      const cyl = new THREE.Mesh(new THREE.CylinderGeometry(0.35, 0.35, 0.9, 20), new THREE.MeshStandardMaterial({ color: 0xF59E0B, roughness: 0.45 }));
+      cyl.position.set(0.55, 1.25, 0.2); addEdgeLines(cyl);
+      g.add(base, pillar, cyl);
+      vp.scene.add(g);
+    };
+
+    const vecFrom = (az, el, d = 7.2) => [
+      Math.cos(el * DEG) * Math.sin(az * DEG) * d,
+      Math.sin(el * DEG) * d,
+      Math.cos(el * DEG) * Math.cos(az * DEG) * d,
+    ];
+    const ISO_EL = Math.atan(1 / Math.SQRT2) * 180 / Math.PI;
+    const INFO = {
+      iso: { pos: vecFrom(45, ISO_EL), ortho: true, t: 'Isometric View (Orthographic · 35.264° / 45°)', d: 'All 3 principal axes share equal visual scale (120° apart).' },
+      dimetric: { pos: vecFrom(26.565, 24.095), ortho: true, t: 'Dimetric View (Orthographic · 2:1 Ratio)', d: 'Two axes share equal foreshortening while the third differs — common in technical illustration.' },
+      trimetric: { pos: vecFrom(58, 28), ortho: true, t: 'Trimetric View (Orthographic · 28° / 58°)', d: 'All three principal axes have distinct foreshortening scales.' },
+      persp: { pos: [5.2, 3.8, 5.4], ortho: false, t: 'Perspective View (3D)', d: 'Parallel lines converge toward vanishing points, just like human eyes.' },
+      ortho: { pos: [5.2, 3.8, 5.4], ortho: true, t: 'Orthographic View (Parallel)', d: 'Parallel edges stay parallel with zero foreshortening.' },
+      threeQuarter: { pos: vecFrom(38, 22), ortho: false, t: 'Three-Quarter View', d: 'Classic product-sketch angle showing Front, Side, and Top together.' },
+      front: { pos: [0, 0.9, 7.5], ortho: true, t: 'Front View (+Z)', d: 'Direct elevation looking toward −Z.' },
+      back: { pos: [0, 0.9, -7.5], ortho: true, t: 'Back View (−Z)', d: 'Rear elevation looking toward +Z.' },
+      left: { pos: [-7.5, 0.9, 0], ortho: true, t: 'Left Side View (−X)', d: 'Side elevation from the −X direction.' },
+      right: { pos: [7.5, 0.9, 0], ortho: true, t: 'Right Side View (+X)', d: 'Side elevation from the +X direction.' },
+      top: { pos: [0, 8, 0.01], ortho: true, t: 'Top View (+Y / Plan)', d: 'Overhead plan showing exact footprint.' },
+      bottom: { pos: [0, -8, 0.01], ortho: true, t: 'Bottom View (−Y)', d: 'View from directly underneath the object.' },
+      bird: { pos: vecFrom(20, 74), ortho: false, t: "Bird's-Eye View", d: 'High perspective angle looking steeply down.' },
+      worm: { pos: vecFrom(32, -16), ortho: false, t: "Worm's-Eye View", d: 'Low perspective angle looking sharply upward.' },
+    };
+
+    let mainVp = null;
+    const mountMain = (key) => {
+      if (mainVp) { mainVp.dispose(); this.viewports = this.viewports.filter((v) => v !== mainVp); }
+      const cfg = INFO[key];
+      mainVp = this._vp(document.getElementById('vm-vp'), { camPos: cfg.pos, ortho: cfg.ortho, orthoSize: 4.8, target: [0, 0.85, 0] });
+      buildSample(mainVp);
+      document.getElementById('vm-title').textContent = cfg.t;
+      document.getElementById('vm-explain').innerHTML = `<strong>${cfg.t.split(' (')[0]}:</strong> ${cfg.d}`;
+    };
+    mountMain('iso');
+
+    this.stage.querySelectorAll('#vm-btns .soft-btn').forEach((b) => b.addEventListener('click', () => {
+      this.stage.querySelectorAll('#vm-btns .soft-btn').forEach((x) => x.classList.remove('active'));
+      b.classList.add('active');
+      document.getElementById('vm-single-card').style.display = 'flex';
+      document.getElementById('vm-quad').style.display = 'none';
+      document.getElementById('vm-compare').classList.remove('active');
+      mountMain(b.dataset.v);
+    }));
+    document.getElementById('vm-reset').addEventListener('click', () => mountMain('iso'));
+
+    let quadMounted = false;
+    document.getElementById('vm-compare').addEventListener('click', (e) => {
+      const open = e.target.classList.toggle('active');
+      document.getElementById('vm-single-card').style.display = open ? 'none' : 'flex';
+      document.getElementById('vm-quad').style.display = open ? 'grid' : 'none';
+      if (open && !quadMounted) {
+        quadMounted = true;
+        buildSample(this._vp(document.getElementById('vm-q1'), { camPos: INFO.iso.pos, ortho: true, orthoSize: 4.6, target: [0, 0.85, 0] }));
+        buildSample(this._vp(document.getElementById('vm-q2'), { camPos: INFO.dimetric.pos, ortho: true, orthoSize: 4.6, target: [0, 0.85, 0] }));
+        buildSample(this._vp(document.getElementById('vm-q3'), { camPos: INFO.trimetric.pos, ortho: true, orthoSize: 4.6, target: [0, 0.85, 0] }));
+        buildSample(this._vp(document.getElementById('vm-q4'), { camPos: INFO.persp.pos, ortho: false, target: [0, 0.85, 0] }));
+      }
+    });
+  }
+
+  /* =========================================================
+   * 0B. RUBIK'S CUBE ROTATION SIMULATOR (True 27-Cubie State!)
+   * ========================================================= */
+  _renderRubiks() {
+    this.stage.innerHTML = `
+      <div class="lab-header">
+        <div>
+          <h2>Rubik's Cube Rotation Simulator</h2>
+          <p>True <strong>27-cubie</strong> state-tracked 3×3×3 cube. Layer turns update real sticker positions &amp; orientations; whole-cube rotations only reorient the cube without altering puzzle state.</p>
+        </div>
+        <div class="ctrl-row">
+          <button class="outline-btn small" id="rk-undo">Undo</button>
+          <button class="outline-btn small" id="rk-redo">Redo</button>
+          <button class="soft-btn" id="rk-scramble">Scramble</button>
+          <button class="outline-btn small" id="rk-reset">Reset</button>
+        </div>
+      </div>
+      <div class="lab-grid">
+        <div class="canvas-card">
+          <div class="canvas-card-head"><strong>3×3×3 Rubik's Cube</strong><span id="rk-orient">Whole Cube: X 0° · Y 0° · Z 0°</span></div>
+          <div class="canvas-box" id="rk-3d"></div>
+        </div>
+        <div class="controls-card">
+          <div class="ctrl-label"><span>Layer Turns (Singmaster Notation)</span></div>
+          <div class="notation-grid">
+            ${['R',"R'",'L',"L'",'U',"U'",'D',"D'",'F',"F'",'B',"B'",'M',"M'",'E',"E'",'S',"S'"]
+              .map((m) => `<button class="notation-btn" data-mv="${m}">${m}</button>`).join('')}
+          </div>
+          <div class="ctrl-label"><span>Whole-Cube Orientation</span></div>
+          <div class="ctrl-row">
+            <button class="soft-btn rk-w" data-ax="x" data-d="90">X +90°</button>
+            <button class="soft-btn rk-w" data-ax="x" data-d="-90">X −90°</button>
+            <button class="soft-btn rk-w" data-ax="y" data-d="90">Y +90°</button>
+            <button class="soft-btn rk-w" data-ax="y" data-d="-90">Y −90°</button>
+            <button class="soft-btn rk-w" data-ax="z" data-d="90">Z +90°</button>
+            <button class="soft-btn rk-w" data-ax="y" data-d="180">180°</button>
+          </div>
+          <div class="ctrl-label"><span>Move History</span></div>
+          <div class="history-log" id="rk-log">Solved state (0 moves)</div>
+          <div class="info-list">
+            <div class="info-kv"><span>Opposite Centers</span><strong>W↔Y · R↔O · G↔B</strong></div>
+          </div>
+        </div>
+      </div>
+      <div class="feedback-banner info">Tip: <strong>R/L/U/D/F/B</strong> turn the 6 outer faces; <strong>M/E/S</strong> turn the 3 middle slices. Apostrophe (<code>'</code>) means anticlockwise.</div>
+    `;
+
+    const vp = this._vp(document.getElementById('rk-3d'), { camPos: [5.4, 4.4, 5.6] });
+    let cube = null;
+    cube = new RubiksCubeEngine(vp.scene, () => {
+      if (!cube) return;
+      const el = document.getElementById('rk-orient');
+      if (el) el.textContent = cube.getOrientationSummary();
+      const log = document.getElementById('rk-log');
+      if (log) log.textContent = cube.history.length ? cube.history.join(' ') : 'Solved state (0 moves)';
+    });
+    this._rubiks = cube;
+    window.shapelab._rubiks = cube;
+
+    this.stage.querySelectorAll('.notation-btn').forEach((b) => b.addEventListener('click', () => cube.applyMove(b.dataset.mv)));
+    this.stage.querySelectorAll('.rk-w').forEach((b) => b.addEventListener('click', () => cube.rotateWhole(b.dataset.ax, +b.dataset.d)));
+    document.getElementById('rk-undo').addEventListener('click', () => cube.undo());
+    document.getElementById('rk-redo').addEventListener('click', () => cube.redo());
+    document.getElementById('rk-scramble').addEventListener('click', () => cube.scramble(10));
+    document.getElementById('rk-reset').addEventListener('click', () => cube.reset());
+  }
+
+  /* =========================================================
+   * 0C. DIFFERENT ANIMAL VIEWS & ORIENTATION SIMULATOR
+   * ========================================================= */
+  _renderAnimals() {
+    this.stage.innerHTML = `
+      <div class="lab-header">
+        <div>
+          <h2>Animal Views &amp; Orientation</h2>
+          <p>Study how 3D animals appear from <strong>Front, Back, Left, Right, Top, Bottom, 3/4, and Isometric</strong> observation angles.</p>
+        </div>
+        <button class="primary-btn small" id="an-quiz-btn">Test View Quiz</button>
+      </div>
+      <div class="ctrl-row" id="an-species">
+        ${Object.entries(ANIMAL_META).map(([k, v], i) => `<button class="soft-btn ${i === 0 ? 'active' : ''}" data-a="${k}">${v.name}</button>`).join('')}
+      </div>
+      <div class="lab-grid">
+        <div class="canvas-card">
+          <div class="canvas-card-head"><strong id="an-title">Elephant — Three-Quarter View</strong><span>Drag to orbit freely</span></div>
+          <div class="canvas-box" id="an-3d"></div>
+        </div>
+        <div class="controls-card">
+          <div class="ctrl-label"><span>Camera Direction</span></div>
+          <div class="ctrl-row" id="an-views">
+            ${[
+              ['front', 'Front (+Z)'], ['back', 'Back (−Z)'], ['left', 'Left (−X)'], ['right', 'Right (+X)'],
+              ['top', 'Top (+Y)'], ['bottom', 'Bottom (−Y)'], ['threeQuarter', '3/4 View'], ['iso', 'Isometric'],
+            ].map(([k, l]) => `<button class="soft-btn ${k === 'threeQuarter' ? 'active' : ''}" data-v="${k}">${l}</button>`).join('')}
+          </div>
+          <label class="toggle-item"><input type="checkbox" id="an-ring" checked /> Show Direction Labels</label>
+          <div class="feedback-banner info" id="an-tip" style="margin-top:4px"></div>
+          <div id="an-quiz-box" style="display:none">
+            <div class="ctrl-label" style="margin-top:6px"><span id="an-q-prompt">Which side are you seeing?</span></div>
+            <div class="ctrl-row" id="an-q-opts" style="margin-top:6px"></div>
+            <div class="feedback-banner" id="an-q-fb" style="margin-top:6px"></div>
+          </div>
+        </div>
+      </div>
+    `;
+
+    const vp = this._vp(document.getElementById('an-3d'), { camPos: [4.2, 2.8, 4.4], target: [0, 0.85, 0], grid: true });
+    const dirRing = buildDirectionRing();
+    vp.scene.add(dirRing);
+    let model = null; let curAnimal = 'elephant'; let curView = 'threeQuarter';
+
+    const CAM = {
+      front: [0, 1.0, 5.2], back: [0, 1.0, -5.2], left: [-5.2, 1.0, 0], right: [5.2, 1.0, 0],
+      top: [0, 6.2, 0.01], bottom: [0, -4.2, 0.01], threeQuarter: [4.2, 2.8, 4.4], iso: [4.6, 3.8, 4.6],
+    };
+
+    const loadAnimal = (type) => {
+      curAnimal = type;
+      if (model) { vp.scene.remove(model); disposeObjectTree(model); }
+      model = buildAnimalModel(type);
+      vp.scene.add(model);
+      document.getElementById('an-tip').textContent = ANIMAL_META[type].tip;
+      setView(curView);
+    };
+
+    const setView = (v) => {
+      curView = v;
+      vp.camera.position.set(...CAM[v]);
+      vp.controls.target.set(0, 0.85, 0);
+      vp.controls.update();
+      document.getElementById('an-title').textContent = `${ANIMAL_META[curAnimal].name} — ${v === 'threeQuarter' ? 'Three-Quarter' : v.charAt(0).toUpperCase() + v.slice(1)} View`;
+    };
+
+    this.stage.querySelectorAll('#an-species .soft-btn').forEach((b) => b.addEventListener('click', () => {
+      this.stage.querySelectorAll('#an-species .soft-btn').forEach((x) => x.classList.remove('active'));
+      b.classList.add('active'); loadAnimal(b.dataset.a);
+    }));
+    this.stage.querySelectorAll('#an-views .soft-btn').forEach((b) => b.addEventListener('click', () => {
+      this.stage.querySelectorAll('#an-views .soft-btn').forEach((x) => x.classList.remove('active'));
+      b.classList.add('active'); setView(b.dataset.v);
+    }));
+    document.getElementById('an-ring').addEventListener('change', (e) => { dirRing.visible = e.target.checked; });
+
+    document.getElementById('an-quiz-btn').addEventListener('click', () => {
+      const box = document.getElementById('an-quiz-box');
+      box.style.display = 'block';
+      dirRing.visible = false;
+      document.getElementById('an-ring').checked = false;
+      const pool = ['front', 'back', 'left', 'right', 'top'];
+      const ans = pool[Math.floor(Math.random() * pool.length)];
+      setView(ans);
+      document.getElementById('an-title').textContent = `${ANIMAL_META[curAnimal].name} — Identify This View!`;
+      document.getElementById('an-q-fb').className = 'feedback-banner';
+      document.getElementById('an-q-fb').textContent = 'Pick the direction matching the camera view.';
+      document.getElementById('an-q-opts').innerHTML = pool.map((k) => `<button class="soft-btn" data-ans="${k}">${k.charAt(0).toUpperCase() + k.slice(1)}</button>`).join('');
+      document.getElementById('an-q-opts').querySelectorAll('.soft-btn').forEach((btn) => btn.addEventListener('click', () => {
+        const ok = btn.dataset.ans === ans;
+        const fb = document.getElementById('an-q-fb');
+        fb.className = `feedback-banner ${ok ? 'good' : 'bad'}`;
+        fb.textContent = ok ? `Correct! That was the ${ans.toUpperCase()} view.` : `Not quite — that was the ${ans.toUpperCase()} view. ${ANIMAL_META[curAnimal].tip}`;
+        dirRing.visible = true; document.getElementById('an-ring').checked = true;
+      }));
+    });
+    loadAnimal('elephant');
   }
 
   /* =========================================================
@@ -829,108 +1112,120 @@ export class VizTools {
   }
 
   /* =========================================================
-   * 5. CAMERA & LENS VISUALIZER (Real 36x24mm Sensor Math!)
+   * 5. CAMERA & LENS VISUALIZER (Full Sensor & 14-200mm Presets!)
    * ========================================================= */
   _renderCameraLens() {
     this.stage.innerHTML = `
       <div class="lab-header">
         <div>
-          <h2>Camera &amp; Lens Visualizer</h2>
-          <p>Explore how <strong>focal length (FOV)</strong> and <strong>camera distance</strong> act independently on a 36×24 mm full-frame virtual sensor.</p>
+          <h2>Advanced Camera &amp; Lens Visualizer</h2>
+          <p>Explore how <strong>focal length</strong>, <strong>sensor size</strong>, and <strong>camera distance</strong> affect field of view and perspective foreshortening independently.</p>
         </div>
-        <button class="soft-btn" id="cam-split-btn">Split Compare (24mm vs 85mm)</button>
+        <button class="soft-btn" id="cam-split-btn">Before / After Compare</button>
       </div>
       <div class="lab-grid">
         <div class="canvas-card">
-          <div class="canvas-card-head"><strong>Live Camera Preview</strong><span id="cl-readout">50 mm · vFOV 27.0°</span></div>
+          <div class="canvas-card-head"><strong>Live Camera Preview</strong><span id="cl-readout">50 mm · Standard · vFOV 27.0°</span></div>
           <div class="canvas-box" id="cl-vp"></div>
         </div>
         <div class="controls-card">
           <div class="ctrl-group">
-            <div class="ctrl-label"><span>Focal Length (35mm Full Frame)</span><strong id="cl-fl-v">50 mm</strong></div>
-            <input type="range" id="cl-fl" min="16" max="120" step="1" value="50" />
+            <div class="ctrl-label"><span>Sensor Size</span></div>
+            <select id="cl-sensor" class="select-input">
+              <option value="36,24" selected>Full Frame (36 × 24 mm)</option>
+              <option value="23.5,15.6">APS-C (23.5 × 15.6 mm)</option>
+              <option value="17.3,13">Micro 4/3 (17.3 × 13 mm)</option>
+              <option value="13.2,8.8">1-Inch (13.2 × 8.8 mm)</option>
+            </select>
+          </div>
+          <div class="ctrl-group">
+            <div class="ctrl-label"><span>Focal Length</span><strong id="cl-fl-v">50 mm</strong></div>
+            <input type="range" id="cl-fl" min="14" max="200" step="1" value="50" />
             <div class="ctrl-row">
-              ${[18, 24, 35, 50, 85, 100].map((f) => `<button class="soft-btn cl-pre ${f === 50 ? 'active' : ''}" data-f="${f}">${f}mm</button>`).join('')}
+              ${[14, 18, 24, 35, 50, 85, 100, 135, 200].map((f) => `<button class="soft-btn cl-pre ${f === 50 ? 'active' : ''}" data-f="${f}">${f}</button>`).join('')}
             </div>
           </div>
           <div class="ctrl-group">
             <div class="ctrl-label"><span>Camera Distance</span><strong id="cl-d-v">6.0 m</strong></div>
-            <input type="range" id="cl-d" min="2.5" max="16" step="0.5" value="6" />
+            <input type="range" id="cl-d" min="2.5" max="22" step="0.5" value="6" />
           </div>
           <div class="ctrl-group">
             <div class="ctrl-label"><span>Camera Height</span><strong id="cl-h-v">1.6 m</strong></div>
             <input type="range" id="cl-h" min="-0.5" max="6" step="0.2" value="1.6" />
           </div>
+          <div class="ctrl-group">
+            <div class="ctrl-label"><span>Camera Orbit Rotation</span><strong id="cl-rot-v">0°</strong></div>
+            <input type="range" id="cl-rot" min="-180" max="180" step="5" value="0" />
+          </div>
           <div class="info-list">
+            <div class="info-kv"><span>Lens Category</span><strong id="cl-cat">Standard / Normal</strong></div>
             <div class="info-kv"><span>Vertical FOV</span><strong id="cl-vfov">27.0°</strong></div>
             <div class="info-kv"><span>Horizontal FOV</span><strong id="cl-hfov">39.6°</strong></div>
-            <div class="info-kv"><span>Virtual Sensor</span><strong>36 × 24 mm</strong></div>
-          </div>
-          <div class="ctrl-row">
-            <button class="soft-btn cl-view" data-v="front">Front</button>
-            <button class="soft-btn cl-view" data-v="iso">Isometric</button>
-            <button class="soft-btn cl-view" data-v="top">Top</button>
-            <button class="soft-btn cl-view" data-v="low">Low</button>
           </div>
         </div>
       </div>
       <div class="canvas-card" id="cl-split-card" style="display:none">
-        <div class="canvas-card-head"><strong>Telephoto Reference (85 mm · vFOV 16.1° · Distance 10.2 m)</strong><span>Same subject height, noticeably flatter perspective</span></div>
+        <div class="canvas-card-head"><strong>Telephoto Comparison (85 mm · Distance 10.2 m)</strong><span>Compare depth compression against your active lens above</span></div>
         <div class="canvas-box sm" id="cl-vp-ref"></div>
       </div>
-      <div class="feedback-banner info" id="cl-note"><strong>Note:</strong> Focal length maps to field of view via <code>vFOV = 2 × atan(24 / (2 × f))</code>. Focal length crops/zooms the image; <em>camera distance</em> controls true perspective distortion.</div>
+      <div class="feedback-banner info" id="cl-note"><strong>Why:</strong> Focal length maps to field of view via <code>vFOV = 2 × atan(sensorH / (2 × f))</code>. Focal length crops/zooms; <em>distance</em> controls true perspective foreshortening.</div>
     `;
 
     const buildSubjects = (vp) => {
-      vp.scene.add(new THREE.GridHelper(16, 16, 0xCBD5E1, 0xE2E8F0));
+      vp.scene.add(new THREE.GridHelper(18, 18, 0xCBD5E1, 0xE2E8F0));
       const cols = [0x6366F1, 0x10B981, 0xF59E0B];
       for (let i = 0; i < 3; i++) {
         const m = new THREE.Mesh(new THREE.BoxGeometry(1.1, 1.5, 1.1), new THREE.MeshStandardMaterial({ color: cols[i], roughness: 0.45 }));
         m.position.set((i - 1) * 1.45, 0.75, (1 - i) * 1.5);
-        addEdgeLines(m);
-        vp.scene.add(m);
+        addEdgeLines(m); vp.scene.add(m);
       }
     };
 
-    const vp = this._vp(document.getElementById('cl-vp'), { camPos: [0.5, 1.6, 6], target: [0, 0.75, 0] });
+    const vp = this._vp(document.getElementById('cl-vp'), { camPos: [0, 1.6, 6], target: [0, 0.75, 0] });
     buildSubjects(vp);
     let vpRef = null;
+
+    const categoryOf = (f) => {
+      if (f <= 16) return 'Ultra-Wide';
+      if (f <= 28) return 'Wide Angle';
+      if (f <= 42) return 'Standard';
+      if (f <= 60) return 'Normal';
+      if (f <= 105) return 'Portrait';
+      if (f <= 160) return 'Telephoto';
+      return 'Super-Telephoto';
+    };
 
     const update = () => {
       const f = +document.getElementById('cl-fl').value;
       const d = +document.getElementById('cl-d').value;
       const h = +document.getElementById('cl-h').value;
-      const vfov = (2 * Math.atan(24 / (2 * f))) * 180 / Math.PI;
-      const hfov = (2 * Math.atan(36 / (2 * f))) * 180 / Math.PI;
+      const rot = +document.getElementById('cl-rot').value * DEG;
+      const [sw, sh] = document.getElementById('cl-sensor').value.split(',').map(Number);
+      const vfov = (2 * Math.atan(sh / (2 * f))) * 180 / Math.PI;
+      const hfov = (2 * Math.atan(sw / (2 * f))) * 180 / Math.PI;
+      const cat = categoryOf(f);
+
       document.getElementById('cl-fl-v').textContent = `${f} mm`;
       document.getElementById('cl-d-v').textContent = `${d.toFixed(1)} m`;
       document.getElementById('cl-h-v').textContent = `${h.toFixed(1)} m`;
+      document.getElementById('cl-rot-v').textContent = `${Math.round(rot / DEG)}°`;
+      document.getElementById('cl-cat').textContent = cat;
       document.getElementById('cl-vfov').textContent = `${vfov.toFixed(1)}°`;
       document.getElementById('cl-hfov').textContent = `${hfov.toFixed(1)}°`;
-      document.getElementById('cl-readout').textContent = `${f} mm · vFOV ${vfov.toFixed(1)}°`;
+      document.getElementById('cl-readout').textContent = `${f} mm · ${cat} · vFOV ${vfov.toFixed(1)}°`;
 
-      vp.camera.fov = vfov;
+      vp.camera.fov = Math.max(4, Math.min(130, vfov));
       vp.camera.updateProjectionMatrix();
-      const dir = vp.camera.position.clone().sub(vp.controls.target);
-      dir.y = 0; if (dir.lengthSq() < 0.01) dir.set(0, 0, 1); dir.normalize();
-      vp.camera.position.set(dir.x * d, h, dir.z * d);
+      vp.camera.position.set(Math.sin(rot) * d, h, Math.cos(rot) * d);
       vp.controls.update();
     };
 
-    ['cl-fl', 'cl-d', 'cl-h'].forEach((id) => document.getElementById(id).addEventListener('input', update));
+    ['cl-fl', 'cl-d', 'cl-h', 'cl-rot', 'cl-sensor'].forEach((id) => document.getElementById(id).addEventListener('input', update));
     this.stage.querySelectorAll('.cl-pre').forEach((b) => b.addEventListener('click', () => {
       this.stage.querySelectorAll('.cl-pre').forEach((x) => x.classList.remove('active'));
       b.classList.add('active');
       document.getElementById('cl-fl').value = b.dataset.f;
       update();
-    }));
-    this.stage.querySelectorAll('.cl-view').forEach((b) => b.addEventListener('click', () => {
-      const v = b.dataset.v;
-      if (v === 'front') { vp.camera.position.set(0, 1.4, 6); }
-      else if (v === 'iso') { vp.camera.position.set(5, 4.2, 5); }
-      else if (v === 'top') { vp.camera.position.set(0, 9, 0.01); }
-      else { vp.camera.position.set(2.5, 0.3, 5); }
-      vp.controls.target.set(0, 0.75, 0); vp.controls.update();
     }));
     document.getElementById('cam-split-btn').addEventListener('click', (e) => {
       const card = document.getElementById('cl-split-card');
@@ -938,7 +1233,7 @@ export class VizTools {
       card.style.display = open ? 'flex' : 'none';
       e.target.classList.toggle('active', open);
       if (open && !vpRef) {
-        vpRef = this._vp(document.getElementById('cl-vp-ref'), { camPos: [0.5, 1.6, 10.2], fov: 16.1, target: [0, 0.75, 0] });
+        vpRef = this._vp(document.getElementById('cl-vp-ref'), { camPos: [0, 1.6, 10.2], fov: 16.1, target: [0, 0.75, 0] });
         buildSubjects(vpRef);
       }
     });
@@ -1539,104 +1834,105 @@ export class VizTools {
   }
 
   /* =========================================================
-   * 12. PAPER FOLDING & UNFOLDING SIMULATOR
+   * 12. ADVANCED MULTI-STEP PAPER FOLDING & UNFOLDING (Real Line Reflection!)
    * ========================================================= */
   _renderPaperFolding() {
     this.stage.innerHTML = `
       <div class="lab-header">
         <div>
-          <h2>Paper Folding &amp; Unfolding</h2>
-          <p>Fold a square sheet, click the highlighted region to punch holes or cuts, then unfold to reveal the exact mirrored pattern!</p>
+          <h2>Advanced Paper Folding &amp; Unfolding</h2>
+          <p>Apply real sequences of horizontal, vertical, quarter, and diagonal folds, punch shapes into the folded polygon, then <strong>unfold step by step</strong> to see the exact geometric reflections!</p>
         </div>
         <div class="ctrl-row">
-          <button class="soft-btn pf-m active" data-m="half">Half Fold</button>
-          <button class="soft-btn pf-m" data-m="quarter">Quarter Fold</button>
-          <button class="soft-btn pf-m" data-m="diag">Diagonal Fold</button>
+          <button class="outline-btn small" id="pf-undo-fold">Undo Fold</button>
+          <button class="outline-btn small" id="pf-redo-fold">Redo Fold</button>
+          <button class="soft-btn" id="pf-rot90">Rotate 90°</button>
+          <button class="outline-btn small" id="pf-clear">Reset</button>
         </div>
       </div>
-      <div class="canvas-card">
-        <div class="canvas-card-head"><strong id="pf-lbl">Folded — click the shaded active layer to punch a hole</strong><span id="pf-cnt">1 punch</span></div>
-        <div class="svg-stage">
-          <svg id="pf-svg" viewBox="0 0 260 260" width="260" height="260" style="cursor:crosshair"></svg>
+      <div class="ctrl-row" id="pf-presets">
+        ${Object.entries(FOLD_PRESETS).map(([k, p]) => `<button class="soft-btn ${k === 'quarterDiag' ? 'active' : ''}" data-p="${k}">${p.name}</button>`).join('')}
+      </div>
+      <div class="lab-grid">
+        <div class="canvas-card">
+          <div class="canvas-card-head"><strong id="pf-lbl">Folded — click the shaded indigo polygon to punch</strong><span id="pf-cnt">0 punches</span></div>
+          <div class="svg-stage" id="pf-stage"></div>
+        </div>
+        <div class="controls-card">
+          <div class="ctrl-label"><span>Add Custom Fold Step</span></div>
+          <div class="ctrl-row">
+            <button class="soft-btn pf-add" data-f="horiz_bottom">Horizontal ↑</button>
+            <button class="soft-btn pf-add" data-f="vert_left">Vertical →</button>
+            <button class="soft-btn pf-add" data-f="diag_main">Diagonal ↘</button>
+            <button class="soft-btn pf-add" data-f="diag_anti">Diagonal ↙</button>
+          </div>
+          <div class="ctrl-label"><span>Cut / Punch Shape</span></div>
+          <div class="ctrl-row">
+            <button class="soft-btn pf-sh active" data-sh="circle">Circle</button>
+            <button class="soft-btn pf-sh" data-sh="square">Square</button>
+            <button class="soft-btn pf-sh" data-sh="diamond">Diamond</button>
+            <button class="soft-btn pf-sh" data-sh="triangle">Triangle</button>
+          </div>
+          <div class="ctrl-label"><span>Fold Sequence Timeline</span></div>
+          <div class="step-timeline" id="pf-steps"></div>
+          <div class="ctrl-row" style="margin-top:6px">
+            <button class="primary-btn small" id="pf-step-unfold">Step Unfold</button>
+            <button class="primary-btn small" id="pf-unfold-all">Unfold All</button>
+            <button class="soft-btn" id="pf-refold">Re-Fold</button>
+          </div>
         </div>
       </div>
-      <div class="ctrl-row">
-        <span class="ctrl-label">Punch Shape:</span>
-        <button class="soft-btn pf-sh active" data-sh="circle">Circle</button>
-        <button class="soft-btn pf-sh" data-sh="square">Square</button>
-        <button class="soft-btn pf-sh" data-sh="diamond">Diamond</button>
-        <button class="primary-btn small" id="pf-unfold" style="margin-left:auto">Unfold Paper</button>
-        <button class="outline-btn small" id="pf-clear">Reset Sheet</button>
-      </div>
-      <div class="feedback-banner info" id="pf-info">Every hole punched through folded layers mirrors cleanly across each crease line when unfolded.</div>
+      <div class="feedback-banner info" id="pf-info">Each unfold step mathematically reflects every hole across the reversed crease line — no fake patterns!</div>
     `;
 
-    let mode = 'half'; let punchShape = 'circle'; let unfolded = false;
-    let holes = [{ x: 185, y: 80, sh: 'circle' }];
-    const svg = document.getElementById('pf-svg');
-
-    const drawHole = (x, y, sh) => {
-      if (sh === 'square') return `<rect x="${x - 9}" y="${y - 9}" width="18" height="18" fill="#FFFFFF" stroke="#4F46E5" stroke-width="2"/>`;
-      if (sh === 'diamond') return `<polygon points="${x},${y - 11} ${x + 11},${y} ${x},${y + 11} ${x - 11},${y}" fill="#FFFFFF" stroke="#4F46E5" stroke-width="2"/>`;
-      return `<circle cx="${x}" cy="${y}" r="10" fill="#FFFFFF" stroke="#4F46E5" stroke-width="2"/>`;
-    };
+    const eng = new PaperFoldEngine();
+    eng.loadPreset('quarterDiag');
+    eng.addHole(0.45, 0.72, 'circle');
+    let punchShape = 'circle';
 
     const draw = () => {
-      const all = [];
-      for (const h of holes) {
-        all.push(h);
-        if (unfolded) {
-          if (mode === 'half') all.push({ x: 260 - h.x, y: h.y, sh: h.sh });
-          else if (mode === 'quarter') all.push({ x: 260 - h.x, y: h.y, sh: h.sh }, { x: h.x, y: 260 - h.y, sh: h.sh }, { x: 260 - h.x, y: 260 - h.y, sh: h.sh });
-          else all.push({ x: h.y, y: h.x, sh: h.sh });
-        }
-      }
-      let ov = '';
-      if (mode === 'half') {
-        ov = `<line x1="130" y1="12" x2="130" y2="248" stroke="#6366F1" stroke-dasharray="6,4" stroke-width="2"/>`;
-        if (!unfolded) ov += `<rect x="12" y="12" width="118" height="236" rx="6" fill="rgba(241,245,249,0.88)"/>`;
-      } else if (mode === 'quarter') {
-        ov = `<line x1="130" y1="12" x2="130" y2="248" stroke="#6366F1" stroke-dasharray="6,4" stroke-width="2"/>
-              <line x1="12" y1="130" x2="248" y2="130" stroke="#6366F1" stroke-dasharray="6,4" stroke-width="2"/>`;
-        if (!unfolded) ov += `<rect x="12" y="12" width="118" height="236" fill="rgba(241,245,249,0.88)"/><rect x="130" y="130" width="118" height="118" fill="rgba(241,245,249,0.88)"/>`;
-      } else {
-        ov = `<line x1="12" y1="12" x2="248" y2="248" stroke="#6366F1" stroke-dasharray="6,4" stroke-width="2"/>`;
-        if (!unfolded) ov += `<polygon points="12,12 12,248 248,248" fill="rgba(241,245,249,0.88)"/>`;
-      }
-      svg.innerHTML = `<rect x="12" y="12" width="236" height="236" rx="10" fill="#E0E7FF" stroke="#6366F1" stroke-width="2"/>${ov}${all.map((p) => drawHole(p.x, p.y, p.sh)).join('')}`;
-      document.getElementById('pf-cnt').textContent = unfolded ? `${all.length} total hole(s)` : `${holes.length} punch(es)`;
-      document.getElementById('pf-lbl').textContent = unfolded ? 'Unfolded Sheet — notice the exact symmetry across creases' : `Folded (${mode}) — click the light indigo region to punch`;
+      const stage = document.getElementById('pf-stage');
+      stage.innerHTML = renderPaperSVG(eng, 280);
+      const svg = stage.querySelector('svg');
+      svg.addEventListener('click', (e) => {
+        if (eng.unfoldIndex > 0) return;
+        const r = svg.getBoundingClientRect();
+        const pad = 16, inner = 280 - 32;
+        const sx = ((e.clientX - r.left) / r.width) * 280;
+        const sy = ((e.clientY - r.top) / r.height) * 280;
+        const nx = ((sx - pad) / inner) * 2 - 1;
+        const ny = 1 - ((sy - pad) / inner) * 2;
+        if (eng.addHole(nx, ny, punchShape)) draw();
+      });
+
+      const visible = eng.getVisibleHoles();
+      document.getElementById('pf-cnt').textContent = eng.unfoldIndex === 0
+        ? `${eng.holes.length} punch(es) · ${eng.folds.length} fold(s)`
+        : `${visible.length} total hole(s) · unfolded ${eng.unfoldIndex}/${eng.folds.length}`;
+      document.getElementById('pf-lbl').textContent = eng.unfoldIndex === eng.folds.length && eng.folds.length > 0
+        ? 'Fully Unfolded Pattern'
+        : eng.unfoldIndex > 0 ? `Unfolding Step ${eng.unfoldIndex} of ${eng.folds.length}` : 'Folded — click the light indigo region to punch';
+      document.getElementById('pf-steps').innerHTML = eng.folds.length
+        ? eng.folds.map((k, i) => `<span class="step-chip ${i < eng.folds.length - eng.unfoldIndex ? 'done' : ''}">${i + 1}. ${FOLD_DEFS[k]?.label || k}</span>`).join('')
+        : '<span class="mini-hint">Unfolded flat sheet</span>';
     };
 
-    svg.addEventListener('click', (e) => {
-      if (unfolded) return;
-      const r = svg.getBoundingClientRect();
-      const x = ((e.clientX - r.left) / r.width) * 260;
-      const y = ((e.clientY - r.top) / r.height) * 260;
-      if (x < 22 || x > 238 || y < 22 || y > 238) return;
-      if (mode === 'half' && x < 130) return;
-      if (mode === 'quarter' && (x < 130 || y > 130)) return;
-      if (mode === 'diag' && y > x) return;
-      holes.push({ x, y, sh: punchShape });
-      draw();
-    });
-
-    this.stage.querySelectorAll('.pf-m').forEach((b) => b.addEventListener('click', () => {
-      this.stage.querySelectorAll('.pf-m').forEach((x) => x.classList.remove('active'));
-      b.classList.add('active'); mode = b.dataset.m; unfolded = false;
-      document.getElementById('pf-unfold').textContent = 'Unfold Paper';
-      draw();
+    this.stage.querySelectorAll('#pf-presets .soft-btn').forEach((b) => b.addEventListener('click', () => {
+      this.stage.querySelectorAll('#pf-presets .soft-btn').forEach((x) => x.classList.remove('active'));
+      b.classList.add('active'); eng.loadPreset(b.dataset.p); draw();
     }));
+    this.stage.querySelectorAll('.pf-add').forEach((b) => b.addEventListener('click', () => { eng.addFold(b.dataset.f); draw(); }));
     this.stage.querySelectorAll('.pf-sh').forEach((b) => b.addEventListener('click', () => {
       this.stage.querySelectorAll('.pf-sh').forEach((x) => x.classList.remove('active'));
       b.classList.add('active'); punchShape = b.dataset.sh;
     }));
-    document.getElementById('pf-unfold').addEventListener('click', (e) => {
-      unfolded = !unfolded; e.target.textContent = unfolded ? 'Re-Fold Paper' : 'Unfold Paper'; draw();
-    });
-    document.getElementById('pf-clear').addEventListener('click', () => {
-      holes = []; unfolded = false; document.getElementById('pf-unfold').textContent = 'Unfold Paper'; draw();
-    });
+    document.getElementById('pf-step-unfold').addEventListener('click', () => { eng.stepUnfold(); draw(); });
+    document.getElementById('pf-unfold-all').addEventListener('click', () => { eng.unfoldAll(); draw(); });
+    document.getElementById('pf-refold').addEventListener('click', () => { eng.refoldAll(); draw(); });
+    document.getElementById('pf-undo-fold').addEventListener('click', () => { eng.undoFold(); draw(); });
+    document.getElementById('pf-redo-fold').addEventListener('click', () => { eng.redoFold(); draw(); });
+    document.getElementById('pf-rot90').addEventListener('click', () => { eng.rotate90(); draw(); });
+    document.getElementById('pf-clear').addEventListener('click', () => { eng.reset(); draw(); });
     draw();
   }
 }
