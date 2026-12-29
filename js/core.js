@@ -98,8 +98,24 @@ export class Core {
     this.fillLight.position.set(-7, 5, -6);
     this.scene.add(this.fillLight);
 
-    this.lightPreset = 'default';
-    this.lightIntensity = 1.0;
+    this.lightPreset = 'diagonal';
+    this.lightIntensity = 1.35;
+    this.lightState = {
+      enabled: true,
+      intensity: 1.35,
+      azimuth: 45,
+      elevation: 52,
+      distance: 11,
+      color: '#FFFFFF',
+      shadowsEnabled: true,
+      shadowOpacity: 0.18,
+      shadowSoftness: 3,
+      showIndicator: true,
+    };
+
+    // Subtle visual light indicator bulb & direction line in Playground
+    this.lightIndicator = this._buildLightIndicator();
+    this.scene.add(this.lightIndicator);
 
     // Ground plane receiving real soft shadows
     const groundGeo = new THREE.PlaneGeometry(80, 80);
@@ -118,6 +134,11 @@ export class Core {
     this.gridMajor.position.y = 0;
     this.gridMajor.name = '__grid__';
     this.scene.add(this.gridMajor);
+
+    // Sync initial theme if dark mode was set before Core initialized
+    if (document.documentElement.dataset.theme === 'dark') {
+      this.applyTheme('dark');
+    }
 
     // Labeled ±X, ±Y, ±Z 3D axes with directional names
     this.axesGroup = this._buildLabeledAxes(3.2);
@@ -162,8 +183,71 @@ export class Core {
     this.paused = false;
     this._disposed = false;
 
+    // Soft studio lighting init
+    this.applyLightState(this.lightState);
+
     this._animate = this._animate.bind(this);
     this._rafId = requestAnimationFrame(this._animate);
+  }
+
+  _buildLightIndicator() {
+    const group = new THREE.Group();
+    const bulb = new THREE.Mesh(
+      new THREE.SphereGeometry(0.14, 16, 16),
+      new THREE.MeshBasicMaterial({ color: 0xF59E0B })
+    );
+    const halo = new THREE.Mesh(
+      new THREE.RingGeometry(0.19, 0.24, 20),
+      new THREE.MeshBasicMaterial({ color: 0xF59E0B, side: THREE.DoubleSide, transparent: true, opacity: 0.45 })
+    );
+    bulb.add(halo);
+    const lineGeo = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3()]);
+    const line = new THREE.Line(
+      lineGeo,
+      new THREE.LineDashedMaterial({ color: 0xF59E0B, dashSize: 0.18, gapSize: 0.12, transparent: true, opacity: 0.65 })
+    );
+    group.add(bulb, line);
+    group.userData = { bulb, line, halo };
+    group.name = '__lightIndicator__';
+    return group;
+  }
+
+  applyLightState(partial = {}) {
+    Object.assign(this.lightState, partial);
+    const st = this.lightState;
+    const deg = Math.PI / 180;
+    const az = st.azimuth * deg;
+    const el = st.elevation * deg;
+    const x = Math.cos(el) * Math.sin(az) * st.distance;
+    const y = Math.sin(el) * st.distance;
+    const z = Math.cos(el) * Math.cos(az) * st.distance;
+
+    this.dirLight.visible = st.enabled;
+    this.dirLight.position.set(x, y, z);
+    this.dirLight.intensity = st.enabled ? st.intensity : 0;
+    this.dirLight.color.set(st.color || '#FFFFFF');
+    this.dirLight.target.position.set(0, 0, 0);
+    this.dirLight.target.updateMatrixWorld();
+
+    this.ambientLight.intensity = st.enabled ? 0.62 : 0.25;
+    this.dirLight.castShadow = st.enabled && st.shadowsEnabled;
+    this.renderer.shadowMap.enabled = st.enabled && st.shadowsEnabled;
+    this.dirLight.shadow.radius = st.shadowSoftness ?? 3;
+    this.groundPlane.receiveShadow = st.enabled && st.shadowsEnabled;
+    if (this.groundPlane.material) {
+      this.groundPlane.material.opacity = st.shadowsEnabled ? st.shadowOpacity : 0;
+    }
+
+    if (this.lightIndicator) {
+      const { bulb, line } = this.lightIndicator.userData;
+      this.lightIndicator.visible = st.enabled && st.showIndicator;
+      const indScale = Math.min(0.45, 4.2 / Math.max(st.distance, 1));
+      bulb.position.set(x * indScale, y * indScale, z * indScale);
+      bulb.material.color.set(st.color === '#FFFFFF' ? '#F59E0B' : st.color);
+      bulb.lookAt(this.activeCamera.position);
+      line.geometry.setFromPoints([bulb.position.clone(), new THREE.Vector3(0, 0.35, 0)]);
+      line.computeLineDistances();
+    }
   }
 
   _buildLabeledAxes(length = 3.2) {
@@ -332,6 +416,29 @@ export class Core {
     this.transformControls.detach();
   }
 
+  applyTheme(theme = 'light') {
+    const dark = theme === 'dark';
+    const bgHex = dark ? 0x0F172A : 0xF8FAFC;
+    this.scene.background = new THREE.Color(bgHex);
+    this.scene.fog = new THREE.Fog(bgHex, 34, 110);
+    if (this.gridMajor) {
+      const mats = Array.isArray(this.gridMajor.material) ? this.gridMajor.material : [this.gridMajor.material];
+      if (mats[0]) mats[0].color.setHex(dark ? 0x475569 : 0xCBD5E1);
+      if (mats[1]) mats[1].color.setHex(dark ? 0x1E293B : 0xE2E8F0);
+    }
+    if (this.groundPlane && this.groundPlane.material) {
+      this.groundPlane.material.color.setHex(dark ? 0x000000 : 0x0F172A);
+      this.groundPlane.material.opacity = this.lightState.shadowsEnabled
+        ? (dark ? Math.max(this.lightState.shadowOpacity, 0.32) : this.lightState.shadowOpacity)
+        : 0;
+    }
+    if (this.hemiLight) {
+      this.hemiLight.groundColor.setHex(dark ? 0x334155 : 0xCBD5E1);
+    }
+    this.fillLight.color.setHex(dark ? 0x818CF8 : 0xE0E7FF);
+    this.fillLight.intensity = dark ? 0.55 : 0.45;
+  }
+
   setGridVisible(visible) { this.gridMajor.visible = visible; }
   setAxesVisible(visible) { this.axesGroup.visible = visible; }
 
@@ -466,9 +573,13 @@ export class Core {
   }
 
   setShadows(enabled) {
-    this.renderer.shadowMap.enabled = enabled;
-    this.dirLight.castShadow = enabled;
-    this.groundPlane.receiveShadow = enabled;
+    this.lightState.shadowsEnabled = enabled;
+    this.renderer.shadowMap.enabled = this.lightState.enabled && enabled;
+    this.dirLight.castShadow = this.lightState.enabled && enabled;
+    this.groundPlane.receiveShadow = this.lightState.enabled && enabled;
+    if (this.groundPlane.material) {
+      this.groundPlane.material.opacity = enabled ? this.lightState.shadowOpacity : 0;
+    }
     if (this.manager) {
       for (const o of this.manager.objects) {
         o.mesh.traverse((child) => {

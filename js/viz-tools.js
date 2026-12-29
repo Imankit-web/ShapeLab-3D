@@ -1,10 +1,13 @@
-/* ShapeLab 3D — Visualisation Tools Hub (15 Interactive Educational Labs for UCEED) */
+/* ShapeLab 3D — Visualisation Tools Hub (9 Focused Interactive Labs for UCEED) */
 import * as THREE from 'three';
 import { CSG } from './csg.js';
 import { createMiniViewport, disposeObjectTree, makeFaceTexture, addEdgeLines } from './mini-viewport.js';
 import { buildAnimalModel, ANIMAL_META, buildDirectionRing } from './animals.js';
 import { RubiksCubeEngine } from './rubiks.js';
 import { PaperFoldEngine, FOLD_PRESETS, FOLD_DEFS, renderPaperSVG } from './paper-fold.js';
+import { renderAnimalVision } from './animal-vision.js';
+import { renderPerspectiveTool } from './perspective-env.js';
+import { renderAssemblyWorkshop } from './assembly-workshop.js';
 
 const DEG = Math.PI / 180;
 
@@ -12,7 +15,7 @@ export class VizTools {
   constructor(app) {
     this.app = app;
     this.stage = document.getElementById('viz-tool-stage');
-    this.activeTool = 'views';
+    this.activeTool = 'dice';
     this.viewports = [];
     this.timers = [];
     this._rubiks = null;
@@ -31,23 +34,18 @@ export class VizTools {
       b.classList.toggle('active', b.dataset.tool === tool);
     });
     const map = {
-      views: () => this._renderViewModes(),
-      rubiks: () => this._renderRubiks(),
-      animals: () => this._renderAnimals(),
-      shadows: () => this._renderShadows(),
-      slicing: () => this._renderSlicing(),
-      surface: () => this._renderSurfaceAnalysis(),
-      whatif: () => this._renderWhatIf(),
-      camera: () => this._renderCameraLens(),
-      perspective: () => this._renderPerspective(),
-      ortho: () => this._renderOrthoViews(),
-      assembly: () => this._renderAssembly(),
       dice: () => this._renderDice(),
+      rubiks: () => this._renderRubiks(),
       nets: () => this._renderCubeNets(),
-      painted: () => this._renderPaintedCube(),
+      slicing: () => this._renderSlicing(),
+      ortho: () => this._renderOrthoViews(),
+      assembly: () => renderAssemblyWorkshop(this.stage, (el, o) => this._vp(el, o), this.viewports),
       paper: () => this._renderPaperFolding(),
+      painted: () => this._renderPaintedCube(),
+      animalvision: () => renderAnimalVision(this.stage, (el, o) => this._vp(el, o), this.viewports),
+      perspective: () => renderPerspectiveTool(this.stage, (el, o) => this._vp(el, o), this.viewports),
     };
-    (map[tool] || map.views)();
+    (map[tool] || map.dice)();
   }
 
   cleanup() {
@@ -202,14 +200,19 @@ export class VizTools {
             ${['R',"R'",'L',"L'",'U',"U'",'D',"D'",'F',"F'",'B',"B'",'M',"M'",'E',"E'",'S',"S'"]
               .map((m) => `<button class="notation-btn" data-mv="${m}">${m}</button>`).join('')}
           </div>
-          <div class="ctrl-label"><span>Whole-Cube Orientation</span></div>
+          <div class="ctrl-label"><span>Whole-Cube Orientation (CW / CCW / 180° / 270°)</span></div>
           <div class="ctrl-row">
             <button class="soft-btn rk-w" data-ax="x" data-d="90">X +90°</button>
             <button class="soft-btn rk-w" data-ax="x" data-d="-90">X −90°</button>
+            <button class="soft-btn rk-w" data-ax="x" data-d="180">X 180°</button>
             <button class="soft-btn rk-w" data-ax="y" data-d="90">Y +90°</button>
             <button class="soft-btn rk-w" data-ax="y" data-d="-90">Y −90°</button>
+            <button class="soft-btn rk-w" data-ax="y" data-d="180">Y 180°</button>
+            <button class="soft-btn rk-w" data-ax="y" data-d="270">Y 270°</button>
             <button class="soft-btn rk-w" data-ax="z" data-d="90">Z +90°</button>
-            <button class="soft-btn rk-w" data-ax="y" data-d="180">180°</button>
+            <button class="soft-btn rk-w" data-ax="z" data-d="-90">Z −90°</button>
+            <button class="soft-btn rk-w" data-ax="z" data-d="270">Z 270°</button>
+            <button class="outline-btn small" id="rk-orient-reset">Reset Orient</button>
           </div>
           <div class="ctrl-label"><span>Move History</span></div>
           <div class="history-log" id="rk-log">Solved state (0 moves)</div>
@@ -239,6 +242,11 @@ export class VizTools {
     document.getElementById('rk-redo').addEventListener('click', () => cube.redo());
     document.getElementById('rk-scramble').addEventListener('click', () => cube.scramble(10));
     document.getElementById('rk-reset').addEventListener('click', () => cube.reset());
+    document.getElementById('rk-orient-reset').addEventListener('click', () => {
+      cube.displayGroup.rotation.set(0, 0, 0);
+      const el = document.getElementById('rk-orient');
+      if (el) el.textContent = cube.getOrientationSummary();
+    });
   }
 
   /* =========================================================
@@ -588,10 +596,19 @@ export class VizTools {
         <button class="soft-btn sl-mode" data-mode="vertical">Vertical</button>
         <button class="soft-btn sl-mode" data-mode="diagonal">Diagonal (45°)</button>
         <button class="soft-btn sl-mode" data-mode="custom">Custom Angle</button>
-        <label style="margin-left:auto">Position: <strong id="sl-pos-v">0.00</strong></label>
-        <input type="range" id="sl-pos" min="-0.8" max="0.8" step="0.05" value="0" />
-        <label>Angle: <strong id="sl-ang-v">0°</strong></label>
-        <input type="range" id="sl-ang" min="-80" max="80" step="5" value="0" />
+      </div>
+      <div class="slider-bar">
+        <label>Position:</label>
+        <button class="scale-step-btn sb-nudge" id="sl-pos-dec" title="Decrease position">−</button>
+        <input type="range" id="sl-pos" min="-0.85" max="0.85" step="0.01" value="0" />
+        <button class="scale-step-btn sb-nudge" id="sl-pos-inc" title="Increase position">+</button>
+        <input type="number" class="scale-num-input" id="sl-pos-num" min="-0.85" max="0.85" step="0.01" value="0.00" style="width:58px" />
+        <label style="margin-left:10px">Angle (°):</label>
+        <button class="scale-step-btn sb-nudge" id="sl-ang-dec" title="Decrease angle">−</button>
+        <input type="range" id="sl-ang" min="-90" max="90" step="1" value="0" />
+        <button class="scale-step-btn sb-nudge" id="sl-ang-inc" title="Increase angle">+</button>
+        <input type="number" class="scale-num-input" id="sl-ang-num" min="-90" max="90" step="1" value="0" style="width:56px" />
+        <label class="toggle-item" style="font-size:11px"><input type="checkbox" id="sl-fine" /> Fine 0.1°</label>
       </div>
       <div class="ctrl-row">
         <span class="ctrl-label">Solid:</span>
@@ -608,7 +625,7 @@ export class VizTools {
       </div>
       <div class="slider-bar">
         <label>Separate Pieces: <strong id="sl-sep-v">0.00</strong></label>
-        <input type="range" id="sl-sep" min="0" max="1.6" step="0.05" value="0" />
+        <input type="range" id="sl-sep" min="0" max="1.6" step="0.01" value="0" />
         <label class="toggle-item"><input type="checkbox" id="sl-show-plane" checked /> Cutting Plane</label>
         <label class="toggle-item"><input type="checkbox" id="sl-show-sec" checked /> Cross-section Preview</label>
       </div>
@@ -649,12 +666,34 @@ export class VizTools {
       updatePreview();
     };
 
+    let fineMode = false;
+    const syncSlPos = (val) => {
+      const clamped = Math.max(-0.85, Math.min(0.85, Math.round(val * 100) / 100));
+      document.getElementById('sl-pos').value = clamped;
+      const num = document.getElementById('sl-pos-num');
+      if (num && document.activeElement !== num) num.value = clamped.toFixed(2);
+      clearPieces();
+      updatePreview();
+    };
+    const syncSlAng = (val) => {
+      const step = fineMode ? 0.1 : 1;
+      const rounded = Math.max(-90, Math.min(90, Math.round(val / step) * step));
+      const fixed = fineMode ? Number(rounded.toFixed(1)) : Math.round(rounded);
+      document.getElementById('sl-ang').value = fixed;
+      const num = document.getElementById('sl-ang-num');
+      if (num && document.activeElement !== num) num.value = fineMode ? fixed.toFixed(1) : String(fixed);
+      clearPieces();
+      updatePreview();
+    };
+
     const updatePreview = () => {
       const pos = +document.getElementById('sl-pos').value;
       const ang = +document.getElementById('sl-ang').value;
       cutOffset = pos;
-      document.getElementById('sl-pos-v').textContent = pos.toFixed(2);
-      document.getElementById('sl-ang-v').textContent = `${ang}°`;
+      const posNum = document.getElementById('sl-pos-num');
+      if (posNum && document.activeElement !== posNum) posNum.value = pos.toFixed(2);
+      const angNum = document.getElementById('sl-ang-num');
+      if (angNum && document.activeElement !== angNum) angNum.value = fineMode ? ang.toFixed(1) : String(Math.round(ang));
 
       const rad = ang * DEG;
       cutNormal.set(Math.sin(rad), Math.cos(rad), 0).normalize();
@@ -731,26 +770,39 @@ export class VizTools {
       this.stage.querySelectorAll('.sl-mode').forEach((x) => x.classList.remove('active'));
       b.classList.add('active');
       const m = b.dataset.mode;
-      if (m === 'horizontal') document.getElementById('sl-ang').value = 0;
-      else if (m === 'vertical') document.getElementById('sl-ang').value = 90 > 80 ? 90 : 80;
-      else if (m === 'diagonal') document.getElementById('sl-ang').value = 45;
-      clearPieces();
-      updatePreview();
+      if (m === 'horizontal') syncSlAng(0);
+      else if (m === 'vertical') syncSlAng(90);
+      else if (m === 'diagonal') syncSlAng(45);
+      else { clearPieces(); updatePreview(); }
     }));
-    // Allow full 0..90 angle for true vertical cuts
-    document.getElementById('sl-ang').max = 90;
-    document.getElementById('sl-ang').min = -90;
     this.stage.querySelectorAll('.sl-solid').forEach((b) => b.addEventListener('click', () => {
       this.stage.querySelectorAll('.sl-solid').forEach((x) => x.classList.remove('active'));
       b.classList.add('active');
       loadSolid(b.dataset.s);
     }));
-    ['sl-pos', 'sl-ang', 'sl-show-plane', 'sl-show-sec'].forEach((id) => {
+    document.getElementById('sl-pos').addEventListener('input', (e) => syncSlPos(+e.target.value));
+    document.getElementById('sl-pos-num').addEventListener('change', (e) => { if (!Number.isNaN(+e.target.value)) syncSlPos(+e.target.value); });
+    document.getElementById('sl-pos-dec').addEventListener('click', () => syncSlPos(+document.getElementById('sl-pos').value - (fineMode ? 0.01 : 0.05)));
+    document.getElementById('sl-pos-inc').addEventListener('click', () => syncSlPos(+document.getElementById('sl-pos').value + (fineMode ? 0.01 : 0.05)));
+
+    document.getElementById('sl-ang').addEventListener('input', (e) => syncSlAng(+e.target.value));
+    document.getElementById('sl-ang-num').addEventListener('change', (e) => { if (!Number.isNaN(+e.target.value)) syncSlAng(+e.target.value); });
+    document.getElementById('sl-ang-dec').addEventListener('click', () => syncSlAng(+document.getElementById('sl-ang').value - (fineMode ? 0.1 : 1)));
+    document.getElementById('sl-ang-inc').addEventListener('click', () => syncSlAng(+document.getElementById('sl-ang').value + (fineMode ? 0.1 : 1)));
+    document.getElementById('sl-fine').addEventListener('change', (e) => {
+      fineMode = e.target.checked;
+      const step = fineMode ? '0.1' : '1';
+      document.getElementById('sl-ang').step = step;
+      document.getElementById('sl-ang-num').step = step;
+      syncSlAng(+document.getElementById('sl-ang').value);
+    });
+
+    ['sl-show-plane', 'sl-show-sec'].forEach((id) => {
       document.getElementById(id).addEventListener('input', () => { clearPieces(); updatePreview(); });
     });
     document.getElementById('sl-cut-btn').addEventListener('click', performCut);
     document.getElementById('sl-sep').addEventListener('input', applySeparation);
-    document.getElementById('sl-reset').addEventListener('click', () => { clearPieces(); document.getElementById('sl-pos').value = 0; document.getElementById('sl-ang').value = 0; updatePreview(); });
+    document.getElementById('sl-reset').addEventListener('click', () => { clearPieces(); syncSlPos(0); syncSlAng(0); });
     loadSolid('cube');
   }
 

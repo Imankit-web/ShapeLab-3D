@@ -4,7 +4,9 @@ import { ObjectManager } from './objects.js';
 import { UI } from './ui.js';
 import { VizTools } from './viz-tools.js';
 import { PracticeHub } from './practice.js';
+import { syncMiniViewportThemes } from './mini-viewport.js';
 
+const THEME_KEY = 'shapelab_theme';
 const app = { activeSection: 'playground' };
 window.shapelab = app;
 
@@ -19,6 +21,32 @@ app.practice = new PracticeHub(app);
 app.objMgr.onSelectionChanged = (lightweight) => app.ui.onSelectionChanged(lightweight);
 app.objMgr.onSceneChanged = () => app.ui.onSceneChanged();
 app.core.onRender = () => app.ui.updateBottomBar();
+
+/* ---------- Theme Manager (Light / Dark, Persistent + OS Preference) ---------- */
+function applyAppTheme(theme, persist = true) {
+  const next = theme === 'dark' ? 'dark' : 'light';
+  document.documentElement.dataset.theme = next;
+  if (persist) {
+    try { localStorage.setItem(THEME_KEY, next); } catch {}
+  }
+  const icon = document.getElementById('theme-toggle-icon');
+  const label = document.getElementById('theme-toggle-label');
+  if (icon) icon.textContent = next === 'dark' ? '☀️' : '🌙';
+  if (label) label.textContent = next === 'dark' ? 'Light' : 'Dark';
+  app.core.applyTheme(next);
+  syncMiniViewportThemes();
+  app.theme = next;
+}
+app.applyTheme = applyAppTheme;
+
+const initialTheme = document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light';
+applyAppTheme(initialTheme, false);
+
+document.getElementById('btn-theme-toggle')?.addEventListener('click', () => {
+  const next = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
+  applyAppTheme(next, true);
+  app.ui.showToast(`Switched to ${next === 'dark' ? 'Dark' : 'Light'} Mode`);
+});
 
 /* ---------- 3 Primary Section Navigation ---------- */
 function switchSection(section) {

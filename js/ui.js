@@ -34,6 +34,7 @@ export class UI {
     this._lastStatusKey = '';
 
     this._bindTransformHUD();
+    this._bindLightingPanel();
     this._bindDisplayControls();
     this._bindSliceBar();
     this._bindModals();
@@ -492,6 +493,67 @@ export class UI {
     `;
   }
 
+  /* ---------- Integrated Lighting & Shadows (in Shape Playground) ---------- */
+  _bindLightingPanel() {
+    const sync = () => {
+      const enabled = document.getElementById('pg-light-on')?.checked ?? true;
+      const az = +(document.getElementById('pg-light-az')?.value ?? 45);
+      const el = +(document.getElementById('pg-light-el')?.value ?? 52);
+      const inten = +(document.getElementById('pg-light-int')?.value ?? 1.35);
+      const dist = +(document.getElementById('pg-light-dist')?.value ?? 11);
+      const sop = +(document.getElementById('pg-shadow-op')?.value ?? 0.18);
+      const ssoft = +(document.getElementById('pg-shadow-soft')?.value ?? 3);
+      const col = document.getElementById('pg-light-col')?.value ?? '#FFFFFF';
+      const ind = document.getElementById('pg-light-ind')?.checked ?? true;
+      const shadows = document.getElementById('chk-shadows')?.checked ?? true;
+
+      const setT = (id, v) => { const n = document.getElementById(id); if (n) n.textContent = v; };
+      setT('pg-light-az-v', `${az}°`);
+      setT('pg-light-el-v', `${el}°`);
+      setT('pg-light-int-v', inten.toFixed(1));
+      setT('pg-light-dist-v', dist.toFixed(1));
+      setT('pg-shadow-op-v', sop.toFixed(2));
+      setT('pg-shadow-soft-v', ssoft.toFixed(1));
+      const ratio = (1 / Math.tan((el * Math.PI) / 180)).toFixed(2);
+      setT('pg-shadow-ratio', shadows && enabled
+        ? `Shadow ratio ≈ ${ratio}× height (points toward ${(az + 180) % 360}°)`
+        : 'Shadows disabled');
+
+      this.core.applyLightState({
+        enabled, azimuth: az, elevation: el, intensity: inten,
+        distance: dist, shadowOpacity: sop, shadowSoftness: ssoft,
+        color: col, showIndicator: ind, shadowsEnabled: shadows,
+      });
+    };
+
+    ['pg-light-on', 'pg-light-az', 'pg-light-el', 'pg-light-int', 'pg-light-dist', 'pg-shadow-op', 'pg-shadow-soft', 'pg-light-col', 'pg-light-ind'].forEach((id) => {
+      document.getElementById(id)?.addEventListener('input', sync);
+      document.getElementById(id)?.addEventListener('change', sync);
+    });
+    document.getElementById('chk-shadows')?.addEventListener('change', sync);
+
+    document.getElementById('pg-light-cw')?.addEventListener('click', () => {
+      const inp = document.getElementById('pg-light-az');
+      if (inp) { inp.value = (+inp.value + 30) % 360; sync(); }
+    });
+    document.getElementById('pg-light-ccw')?.addEventListener('click', () => {
+      const inp = document.getElementById('pg-light-az');
+      if (inp) { inp.value = (+inp.value + 330) % 360; sync(); }
+    });
+    document.querySelectorAll('.pg-lpre').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('.pg-lpre').forEach((b) => b.classList.remove('active'));
+        btn.classList.add('active');
+        const az = document.getElementById('pg-light-az');
+        const el = document.getElementById('pg-light-el');
+        if (az) az.value = btn.dataset.az;
+        if (el) el.value = btn.dataset.el;
+        sync();
+      });
+    });
+    sync();
+  }
+
   /* ---------- Display & Helpers ---------- */
   _bindDisplayControls() {
     const applyMat = () => {
@@ -571,20 +633,61 @@ export class UI {
     });
   }
 
-  /* ---------- Slice Plane Bar ---------- */
+  /* ---------- Slice Plane Bar (Precision & Reduced Sensitivity) ---------- */
   _bindSliceBar() {
+    let fineMode = false;
+    const syncPos = (val) => {
+      const sl = document.getElementById('sb-offset');
+      const min = parseFloat(sl.min);
+      const max = parseFloat(sl.max);
+      const clamped = Math.max(min, Math.min(max, Math.round(val * 100) / 100));
+      this.sliceState.offset = clamped;
+      sl.value = clamped;
+      const num = document.getElementById('sb-offset-num');
+      if (num && document.activeElement !== num) num.value = clamped.toFixed(2);
+      this._updateSlicePreview();
+    };
+    const syncTilt = (val) => {
+      const sl = document.getElementById('sb-tilt');
+      const step = fineMode ? 0.1 : 1;
+      const rounded = Math.max(-90, Math.min(90, Math.round(val / step) * step));
+      const fixed = fineMode ? Number(rounded.toFixed(1)) : Math.round(rounded);
+      this.sliceState.tilt = fixed;
+      sl.value = fixed;
+      const num = document.getElementById('sb-tilt-num');
+      if (num && document.activeElement !== num) num.value = fineMode ? fixed.toFixed(1) : String(fixed);
+      this._updateSlicePreview();
+    };
+
     document.getElementById('sb-close').addEventListener('click', () => this.closeSliceBar());
-    document.getElementById('sb-axis').addEventListener('change', (e) => { this.sliceState.axis = e.target.value; this._updateSlicePreview(); });
-    document.getElementById('sb-offset').addEventListener('input', (e) => {
-      this.sliceState.offset = parseFloat(e.target.value);
-      document.getElementById('sb-offset-val').textContent = this.sliceState.offset.toFixed(2);
+    document.getElementById('sb-axis').addEventListener('change', (e) => {
+      this.sliceState.axis = e.target.value;
+      this._fitSliceBounds();
       this._updateSlicePreview();
     });
-    document.getElementById('sb-tilt').addEventListener('input', (e) => {
-      this.sliceState.tilt = parseFloat(e.target.value);
-      document.getElementById('sb-tilt-val').textContent = `${this.sliceState.tilt}°`;
-      this._updateSlicePreview();
+    document.getElementById('sb-offset').addEventListener('input', (e) => syncPos(parseFloat(e.target.value)));
+    document.getElementById('sb-offset-num').addEventListener('change', (e) => {
+      const v = parseFloat(e.target.value);
+      if (!Number.isNaN(v)) syncPos(v);
     });
+    document.getElementById('sb-off-dec').addEventListener('click', () => syncPos(this.sliceState.offset - (fineMode ? 0.01 : 0.05)));
+    document.getElementById('sb-off-inc').addEventListener('click', () => syncPos(this.sliceState.offset + (fineMode ? 0.01 : 0.05)));
+
+    document.getElementById('sb-tilt').addEventListener('input', (e) => syncTilt(parseFloat(e.target.value)));
+    document.getElementById('sb-tilt-num').addEventListener('change', (e) => {
+      const v = parseFloat(e.target.value);
+      if (!Number.isNaN(v)) syncTilt(v);
+    });
+    document.getElementById('sb-tilt-dec').addEventListener('click', () => syncTilt(this.sliceState.tilt - (fineMode ? 0.1 : 1)));
+    document.getElementById('sb-tilt-inc').addEventListener('click', () => syncTilt(this.sliceState.tilt + (fineMode ? 0.1 : 1)));
+    document.getElementById('sb-fine').addEventListener('change', (e) => {
+      fineMode = e.target.checked;
+      const step = fineMode ? '0.1' : '1';
+      document.getElementById('sb-tilt').step = step;
+      document.getElementById('sb-tilt-num').step = step;
+      syncTilt(this.sliceState.tilt);
+    });
+
     document.getElementById('sb-keep').addEventListener('change', (e) => { this.sliceState.keep = e.target.value; });
     document.getElementById('sb-apply').addEventListener('click', () => {
       const obj = this.objMgr.selectedObject();
@@ -592,6 +695,23 @@ export class UI {
       this.objMgr.slice(obj, this._currentSliceNormal(), this.sliceState.offset, this.sliceState.keep);
       this.closeSliceBar();
     });
+  }
+
+  _fitSliceBounds() {
+    const obj = this.objMgr.selectedObject();
+    if (!obj) return;
+    const box = new THREE.Box3().setFromObject(obj.mesh);
+    const axis = this.sliceState.axis;
+    const min = Math.floor((box.min[axis] - 0.3) * 100) / 100;
+    const max = Math.ceil((box.max[axis] + 0.3) * 100) / 100;
+    const sl = document.getElementById('sb-offset');
+    sl.min = String(min);
+    sl.max = String(max);
+    const center = box.getCenter(new THREE.Vector3());
+    this.sliceState.offset = Number(center[axis].toFixed(2));
+    sl.value = this.sliceState.offset;
+    const num = document.getElementById('sb-offset-num');
+    if (num) num.value = this.sliceState.offset.toFixed(2);
   }
 
   _currentSliceNormal() {
@@ -605,11 +725,7 @@ export class UI {
   openSliceBar() {
     const obj = this.objMgr.selectedObject();
     if (!obj) { this.showToast('Select a shape to slice first'); return; }
-    const box = new THREE.Box3().setFromObject(obj.mesh);
-    const center = box.getCenter(new THREE.Vector3());
-    this.sliceState.offset = Number(center[this.sliceState.axis].toFixed(2));
-    document.getElementById('sb-offset').value = this.sliceState.offset;
-    document.getElementById('sb-offset-val').textContent = this.sliceState.offset.toFixed(2);
+    this._fitSliceBounds();
     document.getElementById('slice-bar').style.display = 'flex';
     this.sliceBarOpen = true;
     this._updateSlicePreview();

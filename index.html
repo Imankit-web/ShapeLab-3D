@@ -9,6 +9,17 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="css/style.css" />
+  <script>
+    (function () {
+      try {
+        var saved = localStorage.getItem('shapelab_theme');
+        var theme = (saved === 'dark' || saved === 'light')
+          ? saved
+          : (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+        document.documentElement.dataset.theme = theme;
+      } catch (e) {}
+    })();
+  </script>
 </head>
 <body>
   <div class="app">
@@ -37,6 +48,10 @@
       </nav>
 
       <div class="topbar-actions">
+        <button class="outline-btn small theme-toggle-btn" id="btn-theme-toggle" type="button" aria-label="Toggle dark mode" title="Switch Light / Dark theme">
+          <span id="theme-toggle-icon" aria-hidden="true">🌙</span>
+          <span id="theme-toggle-label">Dark</span>
+        </button>
         <div class="action-cluster" id="playground-actions">
           <button class="ghost-btn" id="btn-undo" title="Undo (Ctrl+Z)">Undo</button>
           <button class="ghost-btn" id="btn-redo" title="Redo (Ctrl+Y)">Redo</button>
@@ -130,12 +145,19 @@
               </select>
             </div>
             <div class="sb-field">
-              <label for="sb-offset">Position <strong id="sb-offset-val">0.50</strong></label>
-              <input type="range" id="sb-offset" min="-3" max="3" step="0.05" value="0.5" />
+              <label for="sb-offset">Pos</label>
+              <button class="scale-step-btn sb-nudge" id="sb-off-dec" title="Decrease position">−</button>
+              <input type="range" id="sb-offset" min="-3" max="3" step="0.01" value="0.5" style="width:96px" />
+              <button class="scale-step-btn sb-nudge" id="sb-off-inc" title="Increase position">+</button>
+              <input type="number" class="scale-num-input" id="sb-offset-num" step="0.01" value="0.50" style="width:56px" />
             </div>
             <div class="sb-field">
-              <label for="sb-tilt">Angle <strong id="sb-tilt-val">0°</strong></label>
-              <input type="range" id="sb-tilt" min="-75" max="75" step="5" value="0" />
+              <label for="sb-tilt">Angle</label>
+              <button class="scale-step-btn sb-nudge" id="sb-tilt-dec" title="Decrease angle">−</button>
+              <input type="range" id="sb-tilt" min="-90" max="90" step="1" value="0" style="width:96px" />
+              <button class="scale-step-btn sb-nudge" id="sb-tilt-inc" title="Increase angle">+</button>
+              <input type="number" class="scale-num-input" id="sb-tilt-num" step="1" min="-90" max="90" value="0" style="width:54px" />
+              <label class="toggle-item" style="font-size:10.5px;margin-left:2px" title="Switch step between 1° and 0.1°"><input type="checkbox" id="sb-fine" /> 0.1°</label>
             </div>
             <div class="sb-field">
               <label for="sb-keep">Keep</label>
@@ -201,6 +223,69 @@
             </div>
           </div>
 
+          <!-- Integrated Lighting & Shadows Control Card -->
+          <div class="panel-card">
+            <div class="panel-title">
+              <span>Lighting &amp; Shadows</span>
+              <label class="toggle-item" style="font-weight:500"><input type="checkbox" id="pg-light-on" checked /> On</label>
+            </div>
+            <div class="ctrl-group" style="margin-bottom:8px">
+              <div class="ctrl-row">
+                <button class="soft-btn pg-lpre" data-az="0" data-el="42">Front</button>
+                <button class="soft-btn pg-lpre" data-az="180" data-el="42">Back</button>
+                <button class="soft-btn pg-lpre" data-az="270" data-el="42">Left</button>
+                <button class="soft-btn pg-lpre" data-az="90" data-el="42">Right</button>
+                <button class="soft-btn pg-lpre" data-az="0" data-el="85">Top</button>
+                <button class="soft-btn pg-lpre active" data-az="45" data-el="52">Diag</button>
+              </div>
+            </div>
+            <div class="dir-scale-row" style="margin-bottom:6px">
+              <label style="width:52px;color:var(--text-muted)">Dir°</label>
+              <input type="range" id="pg-light-az" min="0" max="360" step="5" value="45" />
+              <span id="pg-light-az-v">45°</span>
+            </div>
+            <div class="dir-scale-row" style="margin-bottom:6px">
+              <label style="width:52px;color:var(--text-muted)">Height</label>
+              <input type="range" id="pg-light-el" min="10" max="88" step="1" value="52" />
+              <span id="pg-light-el-v">52°</span>
+            </div>
+            <div class="ctrl-row" style="margin-bottom:6px">
+              <button class="soft-btn small" id="pg-light-ccw" style="flex:1">↺ −30°</button>
+              <button class="soft-btn small" id="pg-light-cw" style="flex:1">↻ +30°</button>
+            </div>
+            <details class="prop-details">
+              <summary>More Light &amp; Shadow Settings</summary>
+              <div class="prop-details-body">
+                <div class="dir-scale-row">
+                  <label style="width:58px;color:var(--text-muted)">Intensity</label>
+                  <input type="range" id="pg-light-int" min="0.2" max="2.6" step="0.1" value="1.35" />
+                  <span id="pg-light-int-v">1.4</span>
+                </div>
+                <div class="dir-scale-row">
+                  <label style="width:58px;color:var(--text-muted)">Distance</label>
+                  <input type="range" id="pg-light-dist" min="3.5" max="16" step="0.5" value="11" />
+                  <span id="pg-light-dist-v">11.0</span>
+                </div>
+                <div class="dir-scale-row">
+                  <label style="width:58px;color:var(--text-muted)">Shadow</label>
+                  <input type="range" id="pg-shadow-op" min="0" max="0.55" step="0.02" value="0.18" />
+                  <span id="pg-shadow-op-v">0.18</span>
+                </div>
+                <div class="dir-scale-row">
+                  <label style="width:58px;color:var(--text-muted)">Softness</label>
+                  <input type="range" id="pg-shadow-soft" min="1" max="8" step="0.5" value="3" />
+                  <span id="pg-shadow-soft-v">3.0</span>
+                </div>
+                <div class="inline-control">
+                  <label for="pg-light-col">Light Color</label>
+                  <input type="color" id="pg-light-col" value="#FFFFFF" />
+                  <label class="toggle-item" style="margin-left:auto"><input type="checkbox" id="pg-light-ind" checked /> Indicator</label>
+                </div>
+              </div>
+            </details>
+            <div class="mini-hint" id="pg-shadow-ratio" style="margin:6px 0 0">Shadow ratio ≈ 0.78× height (points toward 225°)</div>
+          </div>
+
           <div class="panel-card">
             <div class="panel-title">Display &amp; Helpers</div>
             <div class="seg-wrap" id="render-modes">
@@ -248,7 +333,7 @@
     </section>
 
     <!-- =========================================================
-         SECTION 2: VISUALISATION TOOLS (12 Interactive Labs)
+         SECTION 2: VISUALISATION TOOLS (9 Interactive Labs)
          ========================================================= -->
     <section class="section-view" id="section-tools" hidden>
       <div class="hub-shell">
@@ -259,28 +344,23 @@
           </div>
         </div>
         <div class="tool-pills" id="viz-tool-tabs" role="tablist">
-          <button class="hub-pill active" data-tool="views">3D View Modes</button>
+          <button class="hub-pill active" data-tool="dice">Cube &amp; Dice</button>
           <button class="hub-pill" data-tool="rubiks">Rubik's Cube</button>
-          <button class="hub-pill" data-tool="animals">Animal Views</button>
-          <button class="hub-pill" data-tool="paper">Paper Folding</button>
-          <button class="hub-pill" data-tool="camera">Camera &amp; Lens</button>
-          <button class="hub-pill" data-tool="shadows">Shadow &amp; Light</button>
-          <button class="hub-pill" data-tool="slicing">Solid Slicing</button>
-          <button class="hub-pill" data-tool="surface">Face Analysis</button>
-          <button class="hub-pill" data-tool="whatif">What Happens If?</button>
-          <button class="hub-pill" data-tool="perspective">Perspective Guides</button>
-          <button class="hub-pill" data-tool="ortho">Orthographic Views</button>
-          <button class="hub-pill" data-tool="assembly">3D Assembly</button>
-          <button class="hub-pill" data-tool="dice">Cube &amp; Dice</button>
           <button class="hub-pill" data-tool="nets">Cube Net Folding</button>
+          <button class="hub-pill" data-tool="slicing">Cutting &amp; Slicing</button>
+          <button class="hub-pill" data-tool="ortho">Orthographic Views</button>
+          <button class="hub-pill" data-tool="assembly">3D Assembly Workshop</button>
+          <button class="hub-pill" data-tool="paper">Paper Folding</button>
           <button class="hub-pill" data-tool="painted">Painted Cube</button>
+          <button class="hub-pill" data-tool="animalvision">Animal Vision Simulator</button>
+          <button class="hub-pill" data-tool="perspective">Perspective Adjustment</button>
         </div>
         <div class="hub-stage" id="viz-tool-stage"></div>
       </div>
     </section>
 
     <!-- =========================================================
-         SECTION 3: UCEED PRACTICE (9 Interactive Quiz Modes)
+         SECTION 3: UCEED PRACTICE (13 Interactive Quiz Modes)
          ========================================================= -->
     <section class="section-view" id="section-practice" hidden>
       <div class="hub-shell">

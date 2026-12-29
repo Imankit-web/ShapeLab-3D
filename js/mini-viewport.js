@@ -1,10 +1,34 @@
-/* ShapeLab 3D — Shared Three.js Mini-Viewport & Utility Helpers (light theme) */
+/* ShapeLab 3D — Shared Three.js Mini-Viewport & Utility Helpers (light & dark theme aware) */
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 
+const _liveViewports = new Set();
+
+export function isDarkTheme() {
+  return document.documentElement.dataset.theme === 'dark';
+}
+
+export function syncMiniViewportThemes() {
+  const dark = isDarkTheme();
+  const bgCol = dark ? 0x0F172A : 0xF8FAFC;
+  const gridCenter = dark ? 0x475569 : 0xCBD5E1;
+  const gridLine = dark ? 0x1E293B : 0xE2E8F0;
+  for (const entry of _liveViewports) {
+    if (entry.customBg) continue;
+    entry.scene.background = new THREE.Color(bgCol);
+    entry.scene.traverse((obj) => {
+      if (obj.isGridHelper) {
+        const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+        if (mats[0]) mats[0].color.setHex(gridCenter);
+        if (mats[1]) mats[1].color.setHex(gridLine);
+      }
+    });
+  }
+}
+
 export function createMiniViewport(container, {
   camPos = [4.6, 3.6, 4.8],
-  bg = 0xF8FAFC,
+  bg = null,
   ortho = false,
   orthoSize = 5.5,
   fov = 42,
@@ -12,10 +36,12 @@ export function createMiniViewport(container, {
   grid = false,
   target = [0, 0, 0],
 } = {}) {
+  const customBg = bg !== null && bg !== 0xF8FAFC;
+  const resolvedBg = customBg ? bg : (isDarkTheme() ? 0x0F172A : 0xF8FAFC);
   const w = Math.max(container.clientWidth || 360, 180);
   const h = Math.max(container.clientHeight || 280, 160);
   const scene = new THREE.Scene();
-  scene.background = new THREE.Color(bg);
+  scene.background = new THREE.Color(resolvedBg);
 
   let camera;
   if (ortho) {
@@ -68,8 +94,12 @@ export function createMiniViewport(container, {
   scene.add(fill);
 
   if (grid) {
-    scene.add(new THREE.GridHelper(10, 10, 0xCBD5E1, 0xE2E8F0));
+    const dark = isDarkTheme();
+    scene.add(new THREE.GridHelper(10, 10, dark ? 0x475569 : 0xCBD5E1, dark ? 0x1E293B : 0xE2E8F0));
   }
+
+  const regEntry = { scene, customBg };
+  _liveViewports.add(regEntry);
 
   let disposed = false;
   let rafId = 0;
@@ -109,6 +139,7 @@ export function createMiniViewport(container, {
     setOnFrame(fn) { onFrame = fn; },
     dispose() {
       disposed = true;
+      _liveViewports.delete(regEntry);
       cancelAnimationFrame(rafId);
       ro?.disconnect();
       controls.dispose();
