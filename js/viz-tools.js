@@ -8,6 +8,7 @@ import { PaperFoldEngine, FOLD_PRESETS, FOLD_DEFS, renderPaperSVG } from './pape
 import { renderAnimalVision } from './animal-vision.js';
 import { renderPerspectiveTool } from './perspective-env.js';
 import { renderAssemblyWorkshop } from './assembly-workshop.js';
+import { renderDiceBoard } from './dice-board.js';
 
 const DEG = Math.PI / 180;
 
@@ -35,6 +36,7 @@ export class VizTools {
     });
     const map = {
       dice: () => this._renderDice(),
+      diceboard: () => renderDiceBoard(this.stage, (el, o) => this._vp(el, o)),
       rubiks: () => this._renderRubiks(),
       nets: () => this._renderCubeNets(),
       slicing: () => this._renderSlicing(),

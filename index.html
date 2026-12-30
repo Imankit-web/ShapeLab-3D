@@ -45,6 +45,7 @@
         <button class="nav-tab active" data-section="playground" id="nav-playground">Shape Playground</button>
         <button class="nav-tab" data-section="tools" id="nav-tools">Visualisation Tools</button>
         <button class="nav-tab" data-section="practice" id="nav-practice">UCEED Practice</button>
+        <button class="nav-tab" data-section="ailab" id="nav-ailab">AI Question Lab</button>
       </nav>
 
       <div class="topbar-actions">
@@ -345,6 +346,7 @@
         </div>
         <div class="tool-pills" id="viz-tool-tabs" role="tablist">
           <button class="hub-pill active" data-tool="dice">Cube &amp; Dice</button>
+          <button class="hub-pill" data-tool="diceboard">Dice Board</button>
           <button class="hub-pill" data-tool="rubiks">Rubik's Cube</button>
           <button class="hub-pill" data-tool="nets">Cube Net Folding</button>
           <button class="hub-pill" data-tool="slicing">Cutting &amp; Slicing</button>
@@ -387,6 +389,21 @@
           <button class="hub-pill" data-mode="camview">Camera View ID</button>
         </div>
         <div class="hub-stage" id="practice-stage"></div>
+      </div>
+    </section>
+
+    <!-- =========================================================
+         SECTION 4: AI QUESTION LAB (Structured AI + Deterministic Validator + 3D)
+         ========================================================= -->
+    <section class="section-view" id="section-ailab" hidden>
+      <div class="hub-shell" style="max-width:1460px">
+        <div class="hub-header">
+          <div>
+            <h1>AI Question Lab</h1>
+            <p class="hub-subtitle">Generate original UCEED spatial reasoning questions, reconstruct diagrams in 3D, validate answers mathematically, and learn with progressive hints.</p>
+          </div>
+        </div>
+        <div id="ailab-stage"></div>
       </div>
     </section>
 

@@ -4,6 +4,7 @@ import { ObjectManager } from './objects.js';
 import { UI } from './ui.js';
 import { VizTools } from './viz-tools.js';
 import { PracticeHub } from './practice.js';
+import { AIQuestionLab } from './ai-lab.js';
 import { syncMiniViewportThemes } from './mini-viewport.js';
 
 const THEME_KEY = 'shapelab_theme';
@@ -17,6 +18,7 @@ app.core.setObjectManager(app.objMgr);
 app.ui = new UI(app);
 app.vizTools = new VizTools(app);
 app.practice = new PracticeHub(app);
+app.aiLab = new AIQuestionLab(app);
 
 app.objMgr.onSelectionChanged = (lightweight) => app.ui.onSelectionChanged(lightweight);
 app.objMgr.onSceneChanged = () => app.ui.onSceneChanged();
@@ -57,6 +59,7 @@ function switchSection(section) {
   document.getElementById('section-playground').hidden = section !== 'playground';
   document.getElementById('section-tools').hidden = section !== 'tools';
   document.getElementById('section-practice').hidden = section !== 'practice';
+  document.getElementById('section-ailab').hidden = section !== 'ailab';
   document.getElementById('playground-actions').classList.toggle('is-hidden', section !== 'playground');
 
   // Pause inactive WebGL loops cleanly to save GPU/battery
@@ -64,13 +67,20 @@ function switchSection(section) {
   if (section === 'playground') {
     app.vizTools.cleanup();
     app.practice.cleanup();
+    app.aiLab.cleanup();
     app.core.onResize();
   } else if (section === 'tools') {
     app.practice.cleanup();
+    app.aiLab.cleanup();
     app.vizTools.open(app.vizTools.activeTool);
   } else if (section === 'practice') {
     app.vizTools.cleanup();
+    app.aiLab.cleanup();
     app.practice.open(app.practice.activeMode);
+  } else if (section === 'ailab') {
+    app.vizTools.cleanup();
+    app.practice.cleanup();
+    app.aiLab.open();
   }
 }
 app.switchSection = switchSection;

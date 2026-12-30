@@ -1,5 +1,14 @@
-/* ShapeLab 3D — Environmental Perspective Adjustment Tool (Interior & Exterior + Projections + Guides + Compare) */
+/* ShapeLab 3D — Environmental Perspective Adjustment Tool (Interior & Exterior + Projections + Guides + Compare + Ragdolls) */
 import * as THREE from 'three';
+import {
+  RAGDOLL_COLORS,
+  RAGDOLL_POSES,
+  INTERIOR_PRESETS,
+  EXTERIOR_PRESETS,
+  buildRagdollMesh,
+  applyRagdollPose,
+  buildScaleReference,
+} from './ragdoll.js';
 
 const DEG = Math.PI / 180;
 const ISO_EL = Math.atan(1 / Math.SQRT2) * 180 / Math.PI; // 35.264°
@@ -338,6 +347,58 @@ export function renderPerspectiveTool(stage, addViewport, viewports) {
       </div>
     </div>
 
+    <div class="canvas-card" id="pv-ragdoll-card">
+      <div class="canvas-card-head">
+        <strong>Human Figures (Ragdoll / Mannequin) — Scale &amp; Depth</strong>
+        <div class="ctrl-row">
+          <button class="soft-btn" id="rd-add-stand">+ Standing</button>
+          <button class="soft-btn" id="rd-add-walk">+ Walking</button>
+          <button class="soft-btn" id="rd-add-sit">+ Sitting</button>
+          <button class="soft-btn" id="rd-dup">Duplicate</button>
+          <button class="soft-btn danger" id="rd-del">Remove</button>
+          <label class="toggle-item" style="margin-left:6px;font-weight:600"><input type="checkbox" id="rd-scale-ref" /> Scale Ruler</label>
+        </div>
+      </div>
+      <div style="padding:12px;display:flex;flex-direction:column;gap:10px">
+        <div class="ctrl-row" id="rd-list"></div>
+        <div class="ctrl-row" id="rd-quick-pos"></div>
+        <div class="rd-controls-grid">
+          <div class="ctrl-group">
+            <div class="ctrl-label"><span>Pose</span><strong id="rd-sel-lbl">Figure 1</strong></div>
+            <div class="ctrl-row" id="rd-poses">
+              ${Object.entries(RAGDOLL_POSES).map(([k, p]) => `<button class="soft-btn rd-pose" data-p="${k}">${p.label}</button>`).join('')}
+            </div>
+          </div>
+          <div class="ctrl-group">
+            <div class="ctrl-label"><span>Height (Scale)</span><strong id="rd-h-v">1.72 m</strong></div>
+            <input type="range" id="rd-h" min="1.10" max="2.10" step="0.02" value="1.72" />
+          </div>
+          <div class="ctrl-group">
+            <div class="ctrl-label"><span>Position X / Z</span><strong id="rd-pos-v">(0.0, 0.0)</strong></div>
+            <div class="ctrl-row">
+              <input type="range" id="rd-x" min="-4.2" max="4.2" step="0.1" value="1.7" style="flex:1" />
+              <input type="range" id="rd-z" min="-16" max="3.2" step="0.1" value="-0.4" style="flex:1" />
+            </div>
+          </div>
+          <div class="ctrl-group">
+            <div class="ctrl-label"><span>Body Rotate</span><strong id="rd-rot-v">0°</strong></div>
+            <input type="range" id="rd-rot" min="-180" max="180" step="5" value="0" />
+          </div>
+          <div class="ctrl-group">
+            <div class="ctrl-label"><span>Articulation: Head Yaw</span><strong id="rd-hyaw-v">0°</strong></div>
+            <input type="range" id="rd-hyaw" min="-60" max="60" step="2" value="0" />
+          </div>
+          <div class="ctrl-group">
+            <div class="ctrl-label"><span>Arm Swing / Leg Swing</span><strong id="rd-swing-v">0° / 0°</strong></div>
+            <div class="ctrl-row">
+              <input type="range" id="rd-arm" min="-60" max="60" step="2" value="0" style="flex:1" />
+              <input type="range" id="rd-leg" min="-45" max="45" step="2" value="0" style="flex:1" />
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
     <div class="feedback-banner info" id="pv-explain">
       <strong>Focal Length vs. Camera Distance vs. Orthographic:</strong> Changing <em>focal length</em> adjusts the Field of View (zoom/crop), while moving <em>camera distance</em> changes true perspective foreshortening between near and far objects. <em>Orthographic</em> projections (Isometric, Dimetric, Trimetric) remove convergence completely so parallel lines stay parallel.
     </div>
@@ -350,6 +411,118 @@ export function renderPerspectiveTool(stage, addViewport, viewports) {
   let cmpVpA = null;
   let cmpVpB = null;
   let activeEnv = null;
+
+  // Lightweight ragdoll figures per environment
+  let nextFigId = 1;
+  const figuresByEnv = {
+    interior: [
+      { id: nextFigId++, name: 'Person 1', pose: 'standing', height: 1.72, x: 1.75, z: -0.35, rotY: -90, headYaw: 10, headPitch: 0, armSwing: 0, legSwing: 0, color: RAGDOLL_COLORS[0] },
+      { id: nextFigId++, name: 'Person 2', pose: 'sitting', height: 1.68, x: -0.65, z: 0.52, rotY: 180, headYaw: 0, headPitch: 0, armSwing: 0, legSwing: 0, color: RAGDOLL_COLORS[1] },
+    ],
+    exterior: [
+      { id: nextFigId++, name: 'Person 1', pose: 'standing', height: 1.75, x: -3.1, z: -0.5, rotY: 170, headYaw: 0, headPitch: 0, armSwing: 0, legSwing: 0, color: RAGDOLL_COLORS[0] },
+      { id: nextFigId++, name: 'Person 2', pose: 'walking', height: 1.68, x: 3.2, z: -6.5, rotY: -20, headYaw: 0, headPitch: 0, armSwing: 0, legSwing: 0, color: RAGDOLL_COLORS[2] },
+      { id: nextFigId++, name: 'Person 3', pose: 'standing', height: 1.72, x: -3.0, z: -14.2, rotY: 180, headYaw: 0, headPitch: 0, armSwing: 0, legSwing: 0, color: RAGDOLL_COLORS[3] },
+    ],
+  };
+  let selectedFigId = figuresByEnv.interior[0].id;
+  let showScaleRef = false;
+  let mainFigGroup = null;
+  let mainScaleRef = null;
+  const figMeshes = new Map();
+
+  const curFigures = () => figuresByEnv[envType];
+
+  const syncRagdollsInto = (vp, highlightSelected = true) => {
+    if (!vp) return;
+    if (vp.userData?.figGroup) vp.scene.remove(vp.userData.figGroup);
+    if (vp.userData?.scaleRef) vp.scene.remove(vp.userData.scaleRef);
+    const fg = new THREE.Group();
+    const list = curFigures();
+    list.forEach((f) => {
+      const m = buildRagdollMesh(f);
+      if (highlightSelected && m.userData.joints?.halo) {
+        m.userData.joints.halo.visible = f.id === selectedFigId;
+      }
+      fg.add(m);
+      if (vp === mainVp) figMeshes.set(f.id, m);
+    });
+    vp.scene.add(fg);
+    vp.userData = vp.userData || {};
+    vp.userData.figGroup = fg;
+    if (vp === mainVp) mainFigGroup = fg;
+
+    if (showScaleRef) {
+      const sel = list.find((f) => f.id === selectedFigId) || list[0];
+      const sr = buildScaleReference(envType === 'interior' ? 2.65 : 2.65);
+      sr.position.set(sel ? sel.x + 0.65 : 0, 0, sel ? sel.z : 0);
+      vp.scene.add(sr);
+      vp.userData.scaleRef = sr;
+      if (vp === mainVp) mainScaleRef = sr;
+    }
+  };
+
+  const refreshRagdollMeshes = () => {
+    figMeshes.clear();
+    syncRagdollsInto(mainVp, true);
+    if (cmpVpA) syncRagdollsInto(cmpVpA, false);
+    if (cmpVpB) syncRagdollsInto(cmpVpB, false);
+  };
+
+  const refreshRagdollUI = () => {
+    const list = curFigures();
+    if (!list.find((f) => f.id === selectedFigId)) selectedFigId = list[0]?.id ?? null;
+    const sel = list.find((f) => f.id === selectedFigId);
+
+    const listEl = document.getElementById('rd-list');
+    listEl.innerHTML = list.map((f) =>
+      `<button class="soft-btn ${f.id === selectedFigId ? 'active' : ''}" data-fid="${f.id}">
+        <span style="display:inline-block;width:9px;height:9px;border-radius:50%;background:${f.color}"></span> ${f.name} (${f.height.toFixed(2)}m)
+      </button>`
+    ).join('');
+    listEl.querySelectorAll('[data-fid]').forEach((b) => b.addEventListener('click', () => {
+      selectedFigId = parseInt(b.dataset.fid, 10);
+      refreshRagdollMeshes();
+      refreshRagdollUI();
+    }));
+
+    const presets = envType === 'interior' ? INTERIOR_PRESETS : EXTERIOR_PRESETS;
+    const qp = document.getElementById('rd-quick-pos');
+    qp.innerHTML = `<span class="mini-hint" style="margin:0;font-weight:600">Place Selected:</span> ` +
+      presets.map((p) => `<button class="soft-btn" data-qp="${p.id}" style="padding:3px 7px;font-size:11px">${p.label}</button>`).join('');
+    qp.querySelectorAll('[data-qp]').forEach((b) => b.addEventListener('click', () => {
+      if (!sel) return;
+      const p = presets.find((x) => x.id === b.dataset.qp);
+      if (!p) return;
+      sel.x = p.x; sel.z = p.z; sel.rotY = p.rotY;
+      if (p.pose) sel.pose = p.pose;
+      refreshRagdollMeshes();
+      refreshRagdollUI();
+    }));
+
+    document.getElementById('rd-sel-lbl').textContent = sel ? sel.name : 'None';
+    document.querySelectorAll('.rd-pose').forEach((b) => b.classList.toggle('active', !!sel && sel.pose === b.dataset.p));
+    if (sel) {
+      document.getElementById('rd-h').value = sel.height;
+      document.getElementById('rd-h-v').textContent = `${sel.height.toFixed(2)} m`;
+      document.getElementById('rd-x').min = envType === 'interior' ? -4.2 : -5.0;
+      document.getElementById('rd-x').max = envType === 'interior' ? 4.2 : 5.0;
+      document.getElementById('rd-z').min = envType === 'interior' ? -3.6 : -18.0;
+      document.getElementById('rd-z').max = envType === 'interior' ? 3.2 : 2.5;
+      document.getElementById('rd-x').value = sel.x;
+      document.getElementById('rd-z').value = sel.z;
+      document.getElementById('rd-pos-v').textContent = `(${sel.x.toFixed(1)}, ${sel.z.toFixed(1)})`;
+      document.getElementById('rd-rot').value = sel.rotY;
+      document.getElementById('rd-rot-v').textContent = `${sel.rotY}°`;
+      document.getElementById('rd-hyaw').value = sel.headYaw || 0;
+      document.getElementById('rd-hyaw-v').textContent = `${sel.headYaw || 0}°`;
+      document.getElementById('rd-arm').value = sel.armSwing || 0;
+      document.getElementById('rd-leg').value = sel.legSwing || 0;
+      document.getElementById('rd-swing-v').textContent = `${sel.armSwing || 0}° / ${sel.legSwing || 0}°`;
+    }
+  };
+
+  void mainFigGroup; void mainScaleRef;
 
   const isOrthoMode = (m) => ['iso', 'dimetric', 'trimetric', 'ortho'].includes(m);
 
@@ -378,6 +551,7 @@ export function renderPerspectiveTool(stage, addViewport, viewports) {
     setupLights(mainVp.scene);
     activeEnv = envType === 'interior' ? buildInteriorRoom(mainVp.scene) : buildExteriorStreet(mainVp.scene);
     if (activeEnv.ceiling) activeEnv.ceiling.visible = state.ceiling;
+    syncRagdollsInto(mainVp, true);
     mainVp.setOnFrame(() => drawGuides());
     applyCamera();
   };
@@ -526,6 +700,8 @@ export function renderPerspectiveTool(stage, addViewport, viewports) {
       cmpVpA.userEnv = buildExteriorStreet(cmpVpA.scene);
       cmpVpB.userEnv = buildExteriorStreet(cmpVpB.scene);
     }
+    syncRagdollsInto(cmpVpA, false);
+    syncRagdollsInto(cmpVpB, false);
     syncCompareViewports();
   };
 
@@ -573,8 +749,10 @@ export function renderPerspectiveTool(stage, addViewport, viewports) {
     document.getElementById('pv-env-int').classList.add('active');
     document.getElementById('pv-env-ext').classList.remove('active');
     state = { ...state, dist: 6.2, height: 1.6, az: 0, tilt: 0 };
+    selectedFigId = figuresByEnv.interior[0]?.id ?? null;
     syncSliders();
     buildMainViewport();
+    refreshRagdollUI();
     if (document.getElementById('pv-compare-chk').checked) buildCompareViewports();
   });
   document.getElementById('pv-env-ext').addEventListener('click', () => {
@@ -582,8 +760,10 @@ export function renderPerspectiveTool(stage, addViewport, viewports) {
     document.getElementById('pv-env-ext').classList.add('active');
     document.getElementById('pv-env-int').classList.remove('active');
     state = { ...state, dist: 12.0, height: 1.9, az: 0, tilt: 0 };
+    selectedFigId = figuresByEnv.exterior[0]?.id ?? null;
     syncSliders();
     buildMainViewport();
+    refreshRagdollUI();
     if (document.getElementById('pv-compare-chk').checked) buildCompareViewports();
   });
 
@@ -641,5 +821,82 @@ export function renderPerspectiveTool(stage, addViewport, viewports) {
   });
   document.getElementById('pv-cmp-preset').addEventListener('change', syncCompareViewports);
 
+  // Wire Ragdoll controls
+  const addRagdoll = (pose) => {
+    const list = curFigures();
+    const id = nextFigId++;
+    const x = envType === 'interior' ? (Math.random() - 0.5) * 3.0 : (Math.random() > 0.5 ? 2.8 : -2.8);
+    const z = envType === 'interior' ? -1.5 + Math.random() * 2.5 : -2 - Math.random() * 10;
+    const f = {
+      id, name: `Person ${list.length + 1}`, pose,
+      height: 1.72, x: +x.toFixed(1), z: +z.toFixed(1), rotY: 0,
+      headYaw: 0, headPitch: 0, armSwing: 0, legSwing: 0,
+      color: RAGDOLL_COLORS[list.length % RAGDOLL_COLORS.length],
+    };
+    list.push(f);
+    selectedFigId = id;
+    refreshRagdollMeshes();
+    refreshRagdollUI();
+  };
+  document.getElementById('rd-add-stand').addEventListener('click', () => addRagdoll('standing'));
+  document.getElementById('rd-add-walk').addEventListener('click', () => addRagdoll('walking'));
+  document.getElementById('rd-add-sit').addEventListener('click', () => addRagdoll('sitting'));
+  document.getElementById('rd-dup').addEventListener('click', () => {
+    const list = curFigures();
+    const sel = list.find((f) => f.id === selectedFigId);
+    if (!sel) return;
+    const id = nextFigId++;
+    list.push({ ...sel, id, name: `Person ${list.length + 1}`, x: +(sel.x + 0.8).toFixed(1), color: RAGDOLL_COLORS[list.length % RAGDOLL_COLORS.length] });
+    selectedFigId = id;
+    refreshRagdollMeshes();
+    refreshRagdollUI();
+  });
+  document.getElementById('rd-del').addEventListener('click', () => {
+    const list = curFigures();
+    if (!list.length) return;
+    const idx = list.findIndex((f) => f.id === selectedFigId);
+    if (idx >= 0) list.splice(idx, 1);
+    selectedFigId = list[0]?.id ?? null;
+    refreshRagdollMeshes();
+    refreshRagdollUI();
+  });
+  document.getElementById('rd-scale-ref').addEventListener('change', (e) => {
+    showScaleRef = e.target.checked;
+    refreshRagdollMeshes();
+  });
+
+  stage.querySelectorAll('.rd-pose').forEach((b) => b.addEventListener('click', () => {
+    const sel = curFigures().find((f) => f.id === selectedFigId);
+    if (!sel) return;
+    sel.pose = b.dataset.p;
+    const m = figMeshes.get(sel.id);
+    if (m) applyRagdollPose(m, sel);
+    if (cmpVpA || cmpVpB) refreshRagdollMeshes();
+    refreshRagdollUI();
+  }));
+
+  const bindFigSlider = (id, key, fmt) => {
+    document.getElementById(id).addEventListener('input', (e) => {
+      const sel = curFigures().find((f) => f.id === selectedFigId);
+      if (!sel) return;
+      sel[key] = parseFloat(e.target.value);
+      const m = figMeshes.get(sel.id);
+      if (m) applyRagdollPose(m, sel);
+      if (showScaleRef && mainScaleRef && (key === 'x' || key === 'z')) {
+        mainScaleRef.position.set(sel.x + 0.65, 0, sel.z);
+      }
+      if (cmpVpA || cmpVpB) refreshRagdollMeshes();
+      if (fmt) fmt(sel);
+    });
+  };
+  bindFigSlider('rd-h', 'height', (s) => { document.getElementById('rd-h-v').textContent = `${s.height.toFixed(2)} m`; });
+  bindFigSlider('rd-x', 'x', (s) => { document.getElementById('rd-pos-v').textContent = `(${s.x.toFixed(1)}, ${s.z.toFixed(1)})`; });
+  bindFigSlider('rd-z', 'z', (s) => { document.getElementById('rd-pos-v').textContent = `(${s.x.toFixed(1)}, ${s.z.toFixed(1)})`; });
+  bindFigSlider('rd-rot', 'rotY', (s) => { document.getElementById('rd-rot-v').textContent = `${s.rotY}°`; });
+  bindFigSlider('rd-hyaw', 'headYaw', (s) => { document.getElementById('rd-hyaw-v').textContent = `${s.headYaw}°`; });
+  bindFigSlider('rd-arm', 'armSwing', (s) => { document.getElementById('rd-swing-v').textContent = `${s.armSwing}° / ${s.legSwing || 0}°`; });
+  bindFigSlider('rd-leg', 'legSwing', (s) => { document.getElementById('rd-swing-v').textContent = `${s.armSwing || 0}° / ${s.legSwing}°`; });
+
   buildMainViewport();
+  refreshRagdollUI();
 }

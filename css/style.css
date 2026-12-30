@@ -856,3 +856,132 @@ input[type="range"] { accent-color: var(--accent); cursor: pointer; }
   .aw-lib-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .aw-chal-grid { grid-template-columns: 1fr; }
 }
+
+.rd-controls-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px 14px;
+}
+.av-orient-hud {
+  position: absolute;
+  bottom: 8px;
+  left: 8px;
+  background: var(--glass-bg);
+  border: 1px solid var(--border);
+  color: var(--text);
+  font-size: 11px;
+  font-weight: 600;
+  padding: 3px 9px;
+  border-radius: 99px;
+  pointer-events: none;
+  z-index: 4;
+}
+@media (max-width: 920px) {
+  .rd-controls-grid { grid-template-columns: 1fr; }
+}
+
+/* ---------- AI Question Lab ---------- */
+.ai-layout {
+  display: grid;
+  grid-template-columns: 248px minmax(0, 1fr) 292px;
+  gap: 14px;
+  align-items: start;
+}
+.ai-panel, .ai-main {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  padding: 14px;
+  box-shadow: var(--shadow-sm);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.ai-main #ai-view-generate {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.ai-subnav {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 4px;
+}
+.ai-status-pill {
+  font-size: 11px;
+  font-weight: 600;
+  padding: 6px 9px;
+  border-radius: 8px;
+  text-align: center;
+  border: 1px solid var(--border);
+}
+.ai-status-pill.connected { background: var(--success-soft); color: var(--success); border-color: var(--success); }
+.ai-status-pill.offline { background: var(--warning-soft); color: var(--warning); border-color: var(--warning); }
+.ai-setup-note {
+  background: var(--bg);
+  border: 1px dashed var(--border-strong);
+  border-radius: 8px;
+  padding: 9px;
+  font-size: 11px;
+  color: var(--text-muted);
+  line-height: 1.45;
+}
+.ai-q-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.ai-q-text {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--text);
+  line-height: 1.45;
+  padding: 10px 12px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+}
+.ai-opts-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+.ai-chat-log {
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 8px;
+  min-height: 130px;
+  max-height: 220px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.ai-msg {
+  padding: 7px 9px;
+  border-radius: 8px;
+  font-size: 12px;
+  line-height: 1.4;
+}
+.ai-msg.bot { background: var(--surface); border: 1px solid var(--border); color: var(--text); }
+.ai-msg.user { background: var(--accent-soft); color: var(--accent); align-self: flex-end; font-weight: 500; }
+
+@media (max-width: 1120px) {
+  .ai-layout { grid-template-columns: 1fr; }
+  .ai-opts-grid { grid-template-columns: 1fr; }
+}
+
+/* ---------- Dice Rolling Questions Simulator ---------- */
+.dr-shell { display: flex; flex-direction: column; gap: 10px; }
+.dr-qbar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.dr-qmeta { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.opt-text-btn.active { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }

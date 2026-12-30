@@ -428,13 +428,26 @@ export function renderAnimalVision(stage, addViewport, viewports) {
       </div>
       <div class="controls-card">
         <div class="ctrl-group">
-          <div class="ctrl-label"><span>Head-Turn Direction</span><strong id="av-yaw-v">0° (Front)</strong></div>
-          <input type="range" id="av-yaw" min="-180" max="180" step="5" value="0" />
+          <div class="ctrl-label"><span>Head Turn (Left / Right)</span><strong id="av-yaw-v">0° (Front)</strong></div>
+          <input type="range" id="av-yaw" min="-180" max="180" step="2" value="0" />
           <div class="ctrl-row">
-            <button class="soft-btn" id="av-turn-l">↶ −45°</button>
-            <button class="soft-btn" id="av-turn-0">Reset</button>
-            <button class="soft-btn" id="av-turn-r">↷ +45°</button>
+            <button class="soft-btn" id="av-turn-l">↶ Left</button>
+            <button class="soft-btn" id="av-turn-0">Reset Head</button>
+            <button class="soft-btn" id="av-turn-r">Right ↷</button>
           </div>
+        </div>
+        <div class="ctrl-group">
+          <div class="ctrl-label"><span>Head Tilt (Up / Down)</span><strong id="av-pitch-v">0° (Level)</strong></div>
+          <input type="range" id="av-pitch" min="-45" max="45" step="1" value="0" />
+          <div class="ctrl-row">
+            <button class="soft-btn" id="av-tilt-u">↑ Look Up</button>
+            <button class="soft-btn" id="av-tilt-d">↓ Look Down</button>
+          </div>
+        </div>
+        <div class="ctrl-group">
+          <div class="ctrl-label"><span>Eye Direction Offset (Independent)</span><strong id="av-eye-v">0°</strong></div>
+          <input type="range" id="av-eye-off" min="-25" max="25" step="1" value="0" />
+          <div class="mini-hint" style="margin:0">Negative = converge inward (wider overlap); positive = diverge outward (wider sides).</div>
         </div>
         <div id="av-svg-wrap" style="background:#FFFFFF;border:1px solid var(--border);border-radius:10px;padding:8px"></div>
         <div class="stat-strip" id="av-stats"></div>
@@ -443,10 +456,11 @@ export function renderAnimalVision(stage, addViewport, viewports) {
 
     <div class="lab-dual">
       <div class="canvas-card">
-        <div class="canvas-card-head"><strong id="av-fpv-title">First-Person Eye Preview (Simulated)</strong><span id="av-fpv-fov">FOV ~95°</span></div>
-        <div style="position:relative">
+        <div class="canvas-card-head"><strong id="av-fpv-title">First-Person Eye Preview (Drag to Look Around)</strong><span id="av-fpv-fov">FOV ~95°</span></div>
+        <div style="position:relative;cursor:grab" id="av-fpv-drag-wrap">
           <div class="canvas-box xs" id="av-vp-fpv"></div>
           <div class="av-fpv-tint" id="av-fpv-tint"></div>
+          <div id="av-orient-hud" class="av-orient-hud">Yaw 0° · Pitch 0° · Eye 0°</div>
         </div>
       </div>
       <div class="controls-card" id="av-note-card">
@@ -474,15 +488,32 @@ export function renderAnimalVision(stage, addViewport, viewports) {
   let speciesKey = 'human';
   let compareKey = 'horse';
   let headYaw = 0;
+  let headPitch = 0;
+  let eyeOffset = 0;
+
+  // Returns dynamic species FOV adjusted by simplified independent eye divergence
+  const effectiveSpec = (key = speciesKey) => {
+    const base = ANIMAL_SPECIES[key];
+    // Diverging eyes (+) shifts binocular overlap narrower and opens lateral/rear coverage slightly
+    const binoDelta = -eyeOffset * 0.9;
+    const binocular = Math.max(0, Math.min(180, +(base.binocular + binoDelta).toFixed(1)));
+    const sideGain = eyeOffset * 0.55;
+    const leftMono = Math.max(10, Math.min(180 - binocular / 2, +(base.leftMono + sideGain).toFixed(1)));
+    const rightMono = Math.max(10, Math.min(180 - binocular / 2, +(base.rightMono + sideGain).toFixed(1)));
+    const total = Math.min(360, +(binocular + leftMono + rightMono).toFixed(1));
+    const blind = Math.max(0, +(360 - total).toFixed(1));
+    return { ...base, binocular, leftMono, rightMono, total, blind };
+  };
 
   let vp3d = addViewport(document.getElementById('av-vp-3d'), { camPos: [6.4, 7.6, 7.2], target: [0, 0.3, 0] });
   let vpFpv = addViewport(document.getElementById('av-vp-fpv'), { camPos: [0, 1.4, 0], target: [0, 1.4, -4] });
   vpFpv.controls.enabled = false;
 
   let floorGroup = null;
+  let headGroupRef = null;
 
   const rebuildEnv = () => {
-    const spec = ANIMAL_SPECIES[speciesKey];
+    const spec = effectiveSpec();
     while (vp3d.scene.children.length > 0) vp3d.scene.remove(vp3d.scene.children[0]);
     vp3d.scene.add(new THREE.AmbientLight(0xFFFFFF, 0.72));
     vp3d.scene.add(new THREE.HemisphereLight(0xFFFFFF, 0xCBD5E1, 0.45));
@@ -490,6 +521,9 @@ export function renderAnimalVision(stage, addViewport, viewports) {
     buildSurroundingEnv(vp3d.scene, spec.env);
     floorGroup = buildFovFloorGroup(spec);
     floorGroup.rotation.y = -headYaw * DEG;
+    // Track head mesh group inside floorGroup so pitch tilts the skull & forward gaze ray
+    headGroupRef = floorGroup.children.find((c) => c.isGroup) || null;
+    if (headGroupRef) headGroupRef.rotation.x = headPitch * DEG;
     vp3d.scene.add(floorGroup);
 
     while (vpFpv.scene.children.length > 0) vpFpv.scene.remove(vpFpv.scene.children[0]);
@@ -501,53 +535,69 @@ export function renderAnimalVision(stage, addViewport, viewports) {
   };
 
   const updateFpvCamera = () => {
-    const spec = ANIMAL_SPECIES[speciesKey];
+    const spec = effectiveSpec();
     const h = spec.eyeHeight;
-    const rad = headYaw * DEG;
-    vpFpv.camera.fov = Math.min(125, Math.max(60, spec.fpvFov * 0.78));
+    const yawRad = headYaw * DEG;
+    const pitchRad = headPitch * DEG;
+    // Eye offset widens or narrows simulated horizontal perspective slightly
+    const fovAdj = Math.min(125, Math.max(55, spec.fpvFov * 0.78 + eyeOffset * 0.55));
+    vpFpv.camera.fov = fovAdj;
     vpFpv.camera.updateProjectionMatrix();
     vpFpv.camera.position.set(0, h, 0);
-    vpFpv.camera.lookAt(Math.sin(rad) * 5, h, -Math.cos(rad) * 5);
-    document.getElementById('av-fpv-fov').textContent = `Simulated FOV ~${Math.round(vpFpv.camera.fov)}° (real ~${spec.total}°)`;
+    // Real YXZ camera direction from head yaw + head pitch
+    const dirX = Math.cos(pitchRad) * Math.sin(yawRad);
+    const dirY = Math.sin(pitchRad);
+    const dirZ = -Math.cos(pitchRad) * Math.cos(yawRad);
+    vpFpv.camera.lookAt(dirX * 6, h + dirY * 6, dirZ * 6);
+    document.getElementById('av-fpv-fov').textContent = `Simulated FOV ~${Math.round(fovAdj)}° (real ~${Math.round(spec.total)}°)`;
+    document.getElementById('av-orient-hud').textContent = `Yaw ${headYaw}° · Pitch ${headPitch}° · Eye ${eyeOffset > 0 ? '+' : ''}${eyeOffset}°`;
 
-    // Left/Right/Binocular translucent edge tint overlay
-    const binoPct = Math.min(90, Math.round((spec.binocular / Math.min(spec.total, 200)) * 100));
+    // Left/Right/Binocular translucent edge tint overlay dynamically follows binocular share
+    const binoPct = Math.min(90, Math.round((spec.binocular / Math.min(Math.max(spec.total, 1), 200)) * 100));
     const sideW = Math.max(8, Math.round((100 - binoPct) / 2));
     document.getElementById('av-fpv-tint').style.background =
       `linear-gradient(90deg, rgba(59,130,246,0.22) 0%, rgba(59,130,246,0.12) ${sideW}%, rgba(16,185,129,0.06) ${sideW + 2}%, rgba(16,185,129,0.06) ${98 - sideW}%, rgba(245,158,11,0.12) ${100 - sideW}%, rgba(245,158,11,0.22) 100%)`;
   };
 
-  const updateUI = () => {
-    const spec = ANIMAL_SPECIES[speciesKey];
-    if (floorGroup) floorGroup.rotation.y = -headYaw * DEG;
-    updateFpvCamera();
+  const updateUI = (rebuildFloor = false) => {
+    const spec = effectiveSpec();
+    if (rebuildFloor) {
+      rebuildEnv();
+    } else {
+      if (floorGroup) floorGroup.rotation.y = -headYaw * DEG;
+      if (headGroupRef) headGroupRef.rotation.x = headPitch * DEG;
+      updateFpvCamera();
+    }
 
     const dirName = Math.abs(headYaw) < 10 ? 'Front' : Math.abs(headYaw) > 165 ? 'Back' : headYaw > 0 ? 'Right' : 'Left';
+    const pitchName = Math.abs(headPitch) < 6 ? 'Level' : headPitch > 0 ? 'Up' : 'Down';
     document.getElementById('av-yaw-v').textContent = `${headYaw}° (${dirName})`;
+    document.getElementById('av-pitch-v').textContent = `${headPitch}° (${pitchName})`;
+    document.getElementById('av-eye-v').textContent = `${eyeOffset > 0 ? '+' : ''}${eyeOffset}°`;
     document.getElementById('av-3d-title').textContent = `${spec.icon} ${spec.name} — 3D Visual Coverage Map`;
     document.getElementById('av-trait').textContent = spec.trait;
-    document.getElementById('av-fpv-title').textContent = `${spec.name} Eye-Level Preview (${dirName})`;
+    document.getElementById('av-fpv-title').textContent = `${spec.name} Eye Preview (${dirName} · ${pitchName})`;
     document.getElementById('av-svg-wrap').innerHTML = renderTopDownSVG(spec, headYaw, 236);
     document.getElementById('av-note').innerHTML = `<strong>${spec.name}:</strong> ${spec.note}`;
 
     document.getElementById('av-stats').innerHTML = `
-      <div class="stat-box"><span>Total FOV</span><strong>~${spec.total}°</strong></div>
-      <div class="stat-box"><span>Binocular</span><strong style="color:${COLORS.bino}">~${spec.binocular}°</strong></div>
-      <div class="stat-box"><span>Each Side</span><strong style="color:${COLORS.left}">~${spec.leftMono}°</strong></div>
-      <div class="stat-box"><span>Blind Spot</span><strong style="color:${COLORS.blind}">~${spec.blind}°</strong></div>
+      <div class="stat-box"><span>Total FOV</span><strong>~${Math.round(spec.total)}°</strong></div>
+      <div class="stat-box"><span>Binocular</span><strong style="color:${COLORS.bino}">~${Math.round(spec.binocular)}°</strong></div>
+      <div class="stat-box"><span>Each Side</span><strong style="color:${COLORS.left}">~${Math.round(spec.leftMono)}°</strong></div>
+      <div class="stat-box"><span>Blind Spot</span><strong style="color:${COLORS.blind}">~${Math.round(spec.blind)}°</strong></div>
     `;
 
     if (document.getElementById('av-compare-chk').checked) {
-      const cmp = ANIMAL_SPECIES[compareKey];
+      const cmp = effectiveSpec(compareKey);
       document.getElementById('av-cmp-a').innerHTML = `
-        <div style="font-weight:700;text-align:center;margin-bottom:6px">${spec.icon} ${spec.name}</div>
+        <div style="font-weight:700;text-align:center;margin-bottom:6px">${spec.icon} ${spec.name} (${dirName} · ${pitchName})</div>
         ${renderTopDownSVG(spec, headYaw, 200)}
-        <div class="mini-hint" style="text-align:center;margin:6px 0 0">Total ~${spec.total}° · Bino ~${spec.binocular}° · Blind ~${spec.blind}°</div>
+        <div class="mini-hint" style="text-align:center;margin:6px 0 0">Total ~${Math.round(spec.total)}° · Bino ~${Math.round(spec.binocular)}° · Blind ~${Math.round(spec.blind)}°</div>
       `;
       document.getElementById('av-cmp-b').innerHTML = `
-        <div style="font-weight:700;text-align:center;margin-bottom:6px">${cmp.icon} ${cmp.name}</div>
+        <div style="font-weight:700;text-align:center;margin-bottom:6px">${cmp.icon} ${cmp.name} (${dirName} · ${pitchName})</div>
         ${renderTopDownSVG(cmp, headYaw, 200)}
-        <div class="mini-hint" style="text-align:center;margin:6px 0 0">Total ~${cmp.total}° · Bino ~${cmp.binocular}° · Blind ~${cmp.blind}°</div>
+        <div class="mini-hint" style="text-align:center;margin:6px 0 0">Total ~${Math.round(cmp.total)}° · Bino ~${Math.round(cmp.binocular)}° · Blind ~${Math.round(cmp.blind)}°</div>
       `;
     }
   };
@@ -568,21 +618,64 @@ export function renderAnimalVision(stage, addViewport, viewports) {
     headYaw = parseInt(e.target.value, 10);
     updateUI();
   });
+  document.getElementById('av-pitch').addEventListener('input', (e) => {
+    headPitch = parseInt(e.target.value, 10);
+    updateUI();
+  });
+  document.getElementById('av-eye-off').addEventListener('input', (e) => {
+    eyeOffset = parseInt(e.target.value, 10);
+    updateUI(true);
+  });
   document.getElementById('av-turn-l').addEventListener('click', () => {
-    headYaw = ((headYaw - 45 + 540) % 360) - 180;
+    headYaw = ((headYaw - 30 + 540) % 360) - 180;
     document.getElementById('av-yaw').value = headYaw;
     updateUI();
   });
   document.getElementById('av-turn-r').addEventListener('click', () => {
-    headYaw = ((headYaw + 45 + 540) % 360) - 180;
+    headYaw = ((headYaw + 30 + 540) % 360) - 180;
     document.getElementById('av-yaw').value = headYaw;
     updateUI();
   });
-  document.getElementById('av-turn-0').addEventListener('click', () => {
-    headYaw = 0;
-    document.getElementById('av-yaw').value = 0;
+  document.getElementById('av-tilt-u').addEventListener('click', () => {
+    headPitch = Math.min(45, headPitch + 10);
+    document.getElementById('av-pitch').value = headPitch;
     updateUI();
   });
+  document.getElementById('av-tilt-d').addEventListener('click', () => {
+    headPitch = Math.max(-45, headPitch - 10);
+    document.getElementById('av-pitch').value = headPitch;
+    updateUI();
+  });
+  document.getElementById('av-turn-0').addEventListener('click', () => {
+    headYaw = 0; headPitch = 0; eyeOffset = 0;
+    document.getElementById('av-yaw').value = 0;
+    document.getElementById('av-pitch').value = 0;
+    document.getElementById('av-eye-off').value = 0;
+    updateUI(true);
+  });
+
+  // Free mouse/touch drag directly on First-Person preview to rotate & tilt head
+  const dragWrap = document.getElementById('av-fpv-drag-wrap');
+  let dragging = false, lastX = 0, lastY = 0;
+  dragWrap.addEventListener('pointerdown', (e) => {
+    dragging = true; lastX = e.clientX; lastY = e.clientY;
+    dragWrap.style.cursor = 'grabbing';
+    dragWrap.setPointerCapture?.(e.pointerId);
+  });
+  dragWrap.addEventListener('pointermove', (e) => {
+    if (!dragging) return;
+    const dx = e.clientX - lastX;
+    const dy = e.clientY - lastY;
+    lastX = e.clientX; lastY = e.clientY;
+    headYaw = Math.round(((headYaw + dx * 0.45 + 540) % 360) - 180);
+    headPitch = Math.round(Math.max(-45, Math.min(45, headPitch - dy * 0.35)));
+    document.getElementById('av-yaw').value = headYaw;
+    document.getElementById('av-pitch').value = headPitch;
+    updateUI();
+  });
+  const endDrag = () => { dragging = false; dragWrap.style.cursor = 'grab'; };
+  dragWrap.addEventListener('pointerup', endDrag);
+  dragWrap.addEventListener('pointercancel', endDrag);
   document.getElementById('av-compare-chk').addEventListener('change', (e) => {
     document.getElementById('av-compare-card').style.display = e.target.checked ? 'flex' : 'none';
     updateUI();

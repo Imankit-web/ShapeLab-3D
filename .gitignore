@@ -1,0 +1,10 @@
+# Environment variables & secrets (NEVER commit API keys!)
+.env
+.env.*
+!.env.example
+
+# OS / Editor files
+.DS_Store
+Thumbs.db
+node_modules/
+*.log
