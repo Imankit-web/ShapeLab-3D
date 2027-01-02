@@ -5,8 +5,8 @@ import { createMiniViewport, disposeObjectTree, makeFaceTexture, addEdgeLines } 
 import { buildAnimalModel, ANIMAL_META, buildDirectionRing } from './animals.js';
 import { RubiksCubeEngine } from './rubiks.js';
 import { PaperFoldEngine, FOLD_PRESETS, FOLD_DEFS, renderPaperSVG } from './paper-fold.js';
-import { renderAnimalVision } from './animal-vision.js';
-import { renderPerspectiveTool } from './perspective-env.js';
+import { mountAnimalVision } from './animal-vision.js';
+import { mountPerspectiveTool } from './perspective-tool.js';
 import { renderAssemblyWorkshop } from './assembly-workshop.js';
 import { renderDiceBoard } from './dice-board.js';
 
@@ -44,8 +44,8 @@ export class VizTools {
       assembly: () => renderAssemblyWorkshop(this.stage, (el, o) => this._vp(el, o), this.viewports),
       paper: () => this._renderPaperFolding(),
       painted: () => this._renderPaintedCube(),
-      animalvision: () => renderAnimalVision(this.stage, (el, o) => this._vp(el, o), this.viewports),
-      perspective: () => renderPerspectiveTool(this.stage, (el, o) => this._vp(el, o), this.viewports),
+      animalvision: () => this.viewports.push(mountAnimalVision(this.stage)),
+      perspective: () => this.viewports.push(mountPerspectiveTool(this.stage)),
     };
     (map[tool] || map.dice)();
   }

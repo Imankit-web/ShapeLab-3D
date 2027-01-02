@@ -265,14 +265,16 @@ const server = http.createServer((req, res) => {
     return;
   }
 
-  let filePath = decodeURIComponent(urlObj.pathname);
+  let filePath;
+  try { filePath = decodeURIComponent(urlObj.pathname); } // a malformed address must not crash the server
+  catch { res.writeHead(400); res.end('Bad request'); return; }
   if (filePath === '/') filePath = '/index.html';
-  // Prevent serving sensitive files (.env, server source)
-  if (filePath.includes('..') || /^\/(\.env|server\/|\.git)/i.test(filePath)) {
+  // Check the resolved location, not the text of the address: "//.env" and similar resolve to the same file.
+  const fullPath = path.resolve(ROOT, `.${path.sep}${filePath}`);
+  const parts = path.relative(ROOT, fullPath).split(path.sep);
+  if (parts.some((s) => s.startsWith('.')) || parts[0].toLowerCase() === 'server' || path.isAbsolute(parts.join(path.sep))) {
     res.writeHead(403); res.end('Forbidden'); return;
   }
-  const fullPath = path.join(ROOT, filePath);
-  if (!fullPath.startsWith(ROOT)) { res.writeHead(403); res.end('Forbidden'); return; }
 
   fs.readFile(fullPath, (err, data) => {
     if (err) {
@@ -286,7 +288,8 @@ const server = http.createServer((req, res) => {
   });
 });
 
-server.listen(PORT, () => {
+// This computer only. Set HOST=0.0.0.0 to open it to your network on purpose.
+server.listen(PORT, process.env.HOST || '127.0.0.1', () => {
   const cfg = detectProviderConfig();
   console.log(`ShapeLab 3D Server running on http://localhost:${PORT}`);
   console.log(`AI Provider: ${cfg.configured ? `${cfg.provider} (${cfg.model})` : 'NOT CONFIGURED (Offline Verified Mode active)'}`);
